@@ -7,9 +7,25 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
-# uncomment the following section in order to fill in
-# further dependencies manually.
-# find_package(<dependency> REQUIRED)
+find_package(ament_lint_auto REQUIRED)
+find_package(group33_assignment_1_interfaces REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
+
+add_executable(camera src/camera.cpp)
+ament_target_dependencies(camera rclcpp group33_assignment_1_interfaces geometry_msgs tf2_geometry_msgs)
+
+add_executable(robot src/robot.cpp)
+ament_target_dependencies(robot rclcpp group33_assignment_1_interfaces sensor_msgs geometry_msgs tf2_geometry_msgs)
+
+install(TARGETS
+  camera
+  robot
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
