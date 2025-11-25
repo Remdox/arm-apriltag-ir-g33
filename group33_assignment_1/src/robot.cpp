@@ -1,4 +1,5 @@
 #include "rclcpp/rclcpp.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
 #include "group33_assignment_1_interfaces/srv/pose_service.hpp"
 
 #include <nav2_msgs/srv//manage_lifecycle_nodes.hpp>
@@ -9,12 +10,14 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
+#include "nav2_msgs/action/navigate_to_pose.hpp"
 
 #include <tf2/exceptions.h>
 
 #include <memory>
 #include <chrono>
 #include <stdlib.h>
+#include <sstream>
 
 using namespace std::chrono_literals;
 
@@ -34,7 +37,7 @@ class Robot : public rclcpp::Node{
       cameraService_ = this->create_client<group33_assignment_1_interfaces::srv::PoseService>("goal_detection");
       auto request = std::make_shared<group33_assignment_1_interfaces::srv::PoseService::Request>();
       std::shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Response> cameraResponse;
-      int requestSuccessCode = this->makeServiceRequest<group33_assignment_1_interfaces::srv::PoseService>(cameraService_, request, cameraResponse, "camera");
+      int requestSuccessCode = this\->makeServiceRequest<group33_assignment_1_interfaces::srv::PoseService>(cameraService_, request, cameraResponse, "camera");
       if(requestSuccessCode != 0){} ; // TODO: node shutdown?
       */
 
@@ -63,8 +66,10 @@ class Robot : public rclcpp::Node{
     // navigation
     rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialPosePublisher_;
     rclcpp::Client<nav2_msgs::srv::ManageLifecycleNodes>::SharedPtr localizationLifecycleService_;
+    rclcpp::Client<nav2_msgs::srv::ManageLifecycleNodes>::SharedPtr navigationLifecycleService_;
     geometry_msgs::msg::PoseWithCovarianceStamped initialPose_;
     geometry_msgs::msg::PoseWithCovarianceStamped currentPose_;
+    rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr navigateToPoseClient_;
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
     rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr lidarSubscription_;
@@ -124,10 +129,31 @@ class Robot : public rclcpp::Node{
 
     void startNavigation(){
       // starting navigation node
+      navigationLifecycleService_ = this->create_client<nav2_msgs::srv::ManageLifecycleNodes>("/lifecycle_manager_navigation/manage_nodes");
+      auto lifeCycleRequest = std::make_shared<nav2_msgs::srv::ManageLifecycleNodes::Request>();
+      lifeCycleRequest->command = 0; // 0 = STARTUP
+      std::shared_ptr<nav2_msgs::srv::ManageLifecycleNodes::Response> lifecycleResponse;
+      int requestSuccessCode = this->makeServiceRequest<nav2_msgs::srv::ManageLifecycleNodes>(navigationLifecycleService_, lifeCycleRequest, lifecycleResponse, "lifecycle_manager_navigation/manage_nodes");
+      if(requestSuccessCode != 0){}; // TODO handle node shutdown in case of errors and handle situations where startup has already been done
       // setting the destination of the robot
 
       // navigate_to_pose action
-      // this->setGoal();
+      navigateToPoseClient_ = rclcpp_action::create_client<nav2_msgs::action::NavigateToPose>(this, "navigate_to_pose");
+      if (!this->navigateToPoseClient_->wait_for_action_server()) {
+        RCLCPP_ERROR(this->get_logger(), "Action server not available after waiting");
+        rclcpp::shutdown();
+      }
+
+      /* TODO: temp Pose, change to comptued goal! */
+      geometry_msgs::msg::PoseStamped targetPose;
+      targetPose.header.stamp = this->now();
+      targetPose.header.frame_id = "map";
+      targetPose.pose.position.x = 12.0;
+      targetPose.pose.position.y = -2.5;
+      targetPose.pose.orientation.z = 0.0;
+      targetPose.pose.orientation.w = 1.0;
+
+      this->setGoal(targetPose);
     }
 
     //TODO: return type: geometry_msgs::msg::Pose
@@ -135,9 +161,77 @@ class Robot : public rclcpp::Node{
 
     }*/
 
-    /*void setGoal(geometry_msgs::msg::Pose goalPose){
+    void setGoal(geometry_msgs::msg::PoseStamped goalPose){
+      auto goalRequest = nav2_msgs::action::NavigateToPose::Goal();
+      goalRequest.pose = goalPose;
 
-    }*/
+      RCLCPP_INFO(this->get_logger(), "Sending goal");
+
+      auto sendGoalOptions = rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SendGoalOptions();
+
+      sendGoalOptions.goal_response_callback = std::bind(&Robot::goal_response_callback, this, std::placeholders::_1);
+
+      sendGoalOptions.feedback_callback =
+      std::bind(&Robot::feedback_callback, this, std::placeholders::_1, std::placeholders::_2);
+
+      sendGoalOptions.result_callback =
+      std::bind(&Robot::result_callback, this, std::placeholders::_1, goalPose);
+
+      this->navigateToPoseClient_->async_send_goal(goalRequest, sendGoalOptions);
+    }
+
+
+    void goal_response_callback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr & goal_handle)
+    {
+      if (!goal_handle){
+        RCLCPP_ERROR(this->get_logger(), "Goal was rejected by server");
+      }
+      else{
+        RCLCPP_INFO(this->get_logger(), "Goal accepted by server, waiting for result");
+      }
+    }
+
+
+    void feedback_callback(rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr, const std::shared_ptr<const nav2_msgs::action::NavigateToPose::Feedback> feedback)
+    {
+      std::stringstream ss;
+      ss << "Navigation time (s): " << feedback->navigation_time.sec << std::endl;
+      ss << "Position (x, y, z): ("
+         << feedback->current_pose.pose.position.x << ", "
+         << feedback->current_pose.pose.position.y << ", "
+         << feedback->current_pose.pose.position.z << ")\n";
+      ss << "Estimated time remaining (s): " << feedback->estimated_time_remaining.sec  << std::endl;
+      ss << "Distance remaining (m): " << feedback->distance_remaining  << std::endl;
+
+      RCLCPP_INFO(this->get_logger(), ss.str().c_str());
+    }
+
+    void result_callback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::WrappedResult & result, geometry_msgs::msg::PoseStamped goalPose)
+    {
+      std::stringstream ss;
+      ss << "Result received: ";
+      switch(result.code){
+        case rclcpp_action::ResultCode::SUCCEEDED:
+          ss << "Robot arrived succesfully at Position (x, y, z): ("
+             << goalPose.pose.position.x << ", "
+             << goalPose.pose.position.y << ", "
+             << goalPose.pose.position.z << ")\n";
+          RCLCPP_INFO(this->get_logger(), ss.str().c_str());
+          break;
+        case rclcpp_action::ResultCode::ABORTED:
+          ss << "Goal was aborted" << std::endl;
+          RCLCPP_ERROR(this->get_logger(), ss.str().c_str());
+          return;
+        case rclcpp_action::ResultCode::CANCELED:
+          ss << "Goal was aborted" << std::endl;
+          RCLCPP_ERROR(this->get_logger(), ss.str().c_str());
+          return;
+        default:
+          ss << "Unknown result code" << std::endl;
+          RCLCPP_ERROR(this->get_logger(), ss.str().c_str());
+          return;
+      }
+    }
 
     // TODO: parameter name: scan
     void findTables(const sensor_msgs::msg::LaserScan::SharedPtr){

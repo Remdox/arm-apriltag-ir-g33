@@ -10,6 +10,7 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>tf2_geometry_msgs</depend>
+  <depend>nav2_msgs</depend>
   <depend>group33_assignment_1_interfaces</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>

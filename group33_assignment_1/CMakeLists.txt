@@ -15,16 +15,19 @@ find_package(nav2_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
+find_package(rclcpp_action REQUIRED)
 
 add_executable(camera src/camera.cpp)
 ament_target_dependencies(camera
   rclcpp
+  rclcpp_action
   group33_assignment_1_interfaces
   geometry_msgs tf2_geometry_msgs)
 
 add_executable(robot src/robot.cpp)
 ament_target_dependencies(robot
   rclcpp
+  rclcpp_action
   group33_assignment_1_interfaces
   sensor_msgs geometry_msgs tf2_geometry_msgs nav2_msgs)
 
