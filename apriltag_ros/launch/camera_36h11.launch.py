@@ -20,41 +20,22 @@ def generate_launch_description():
         executable='component_container',
         composable_node_descriptions=[
             ComposableNode(
-                package='camera_ros',
-                plugin='camera::CameraNode',
-                name='camera',
-                namespace='camera',
-                parameters=[{'camera': LaunchConfiguration('device')}],
-                extra_arguments=[{'use_intra_process_comms': True}]
-            ),
-            
-            ComposableNode(
-                package='image_proc',
-                plugin='image_proc::RectifyNode',
-                name='rectify',
-                namespace='camera',
-                remappings=[
-                    ('image', '/camera/camera/image_raw'),
-                    ('camera_info', '/camera/camera/camera_info')
-                ],
-                extra_arguments=[{'use_intra_process_comms': True}]
-            ),
-            
-            ComposableNode(
                 package='apriltag_ros',
                 plugin='AprilTagNode',
-                name='apriltag',
+                name='apriltag_detector',
                 namespace='apriltag',
                 remappings=[
-                    ('/apriltag/image_rect', '/camera/image_rect'),
-                    ('/camera/camera_info', '/camera/camera/camera_info')
+                    ('/apriltag/image_rect', '/rgb_camera/image'),
+                    ('/camera/camera_info', '/rgb_camera/camera_info')
                 ],
                 parameters=[
                     PathJoinSubstitution([
                         FindPackageShare('apriltag_ros'),
                         'cfg',
                         'tags_36h11.yaml'
-                    ])
+                    ]),
+                    {'camera_frame': 'odom'},
+                    {'publish_tf': True}
                 ],
                 extra_arguments=[{'use_intra_process_comms': True}]
             )

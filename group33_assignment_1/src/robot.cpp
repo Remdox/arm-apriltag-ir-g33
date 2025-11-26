@@ -33,15 +33,23 @@ class Robot : public rclcpp::Node{
       // 10 QoS Depth -> history queue
 
       /* Service of communication with camera */
-      /*
       cameraService_ = this->create_client<group33_assignment_1_interfaces::srv::PoseService>("goal_detection");
       auto request = std::make_shared<group33_assignment_1_interfaces::srv::PoseService::Request>();
-      std::shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Response> cameraResponse;
-      int requestSuccessCode = this\->makeServiceRequest<group33_assignment_1_interfaces::srv::PoseService>(cameraService_, request, cameraResponse, "camera");
-      if(requestSuccessCode != 0){} ; // TODO: node shutdown?
-      */
+      int requestSuccessCode = -1;
+      do{
+        requestSuccessCode = this->makeServiceRequest<group33_assignment_1_interfaces::srv::PoseService>(cameraService_, request, cameraResponse_, "camera");
 
-      //this->computeGoal();
+        if (requestSuccessCode != 0) {};
+
+        if (cameraResponse_->provided_poses.poses.empty()) {
+          RCLCPP_INFO(this->get_logger(), "AprilTags not ready yet. Retrying...");
+          rclcpp::sleep_for(500ms);
+        }
+      } while ((cameraResponse_->provided_poses.poses.empty()) && rclcpp::ok());
+      //int requestSuccessCode = this->makeServiceRequest<group33_assignment_1_interfaces::srv::PoseService>(cameraService_, request, cameraResponse_, "camera");
+      //if(requestSuccessCode != 0){} ; // TODO: node shutdown?
+
+      this->computeGoal();
 
       /* Navigation  */
       /* TODO: use a dedicated node for navigation, such that
@@ -62,6 +70,7 @@ class Robot : public rclcpp::Node{
   private:
     // camera service
     rclcpp::Client<group33_assignment_1_interfaces::srv::PoseService>::SharedPtr cameraService_;
+    std::shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Response> cameraResponse_;
 
     // navigation
     rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialPosePublisher_;
@@ -156,10 +165,18 @@ class Robot : public rclcpp::Node{
       this->setGoal(targetPose);
     }
 
-    //TODO: return type: geometry_msgs::msg::Pose
-    /*void computeGoal(){
+    geometry_msgs::msg::Pose computeGoal(){
+      geometry_msgs::msg::Pose goal;
 
-    }*/
+      auto poses = cameraResponse_->provided_poses.poses;
+      goal.position.x = (poses[0].position.x + poses[1].position.x) / 2.0;
+      goal.position.y = (poses[0].position.y + poses[1].position.y) / 2.0;
+      goal.position.z = 0.0;
+      goal.orientation.w = 1.0;
+
+      RCLCPP_INFO(this->get_logger(), "Computed goal at (%.2f, %.2f)", goal.position.x, goal.position.y);
+      return goal;
+    }
 
     void setGoal(geometry_msgs::msg::PoseStamped goalPose){
       auto goalRequest = nav2_msgs::action::NavigateToPose::Goal();

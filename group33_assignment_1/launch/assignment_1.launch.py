@@ -39,8 +39,8 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        apriltag_launch,
         ir_launch,
+        apriltag_launch,
         robot,
         camera
     ])
