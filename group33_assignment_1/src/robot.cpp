@@ -154,19 +154,14 @@ class Robot : public rclcpp::Node{
       }
 
       /* TODO: temp Pose, change to comptued goal! */
-      geometry_msgs::msg::PoseStamped targetPose;
-      targetPose.header.stamp = this->now();
-      targetPose.header.frame_id = "map";
-      targetPose.pose.position.x = 12.0;
-      targetPose.pose.position.y = -2.5;
-      targetPose.pose.orientation.z = 0.0;
-      targetPose.pose.orientation.w = 1.0;
+      geometry_msgs::msg::PoseStamped targetPose = this->computeGoal();
 
       this->setGoal(targetPose);
     }
 
-    geometry_msgs::msg::Pose computeGoal(){
+    geometry_msgs::msg::PoseStamped computeGoal(){
       geometry_msgs::msg::Pose goal;
+      geometry_msgs::msg::PoseStamped goal_stamped;
 
       auto poses = cameraResponse_->provided_poses.poses;
       goal.position.x = (poses[0].position.x + poses[1].position.x) / 2.0;
@@ -175,7 +170,11 @@ class Robot : public rclcpp::Node{
       goal.orientation.w = 1.0;
 
       RCLCPP_INFO(this->get_logger(), "Computed goal at (%.2f, %.2f)", goal.position.x, goal.position.y);
-      return goal;
+
+      goal_stamped.header.frame_id = "map";
+      goal_stamped.header.stamp = this->now();
+      goal_stamped.pose = goal;
+      return goal_stamped;
     }
 
     void setGoal(geometry_msgs::msg::PoseStamped goalPose){

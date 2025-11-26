@@ -27,15 +27,26 @@ class Camera : public Node
     {
       RCLCPP_INFO(rclcpp::get_logger("camera"), "Ready to extract apriltag poses");
 
+      // Added to delay the subscription to avoid "extrapolation into the past" errors during the lookupTransform
+      RCLCPP_WARN(rclcpp::get_logger("camera"), "Waiting 2s for TF tree initialization...");
+      rclcpp::sleep_for(2s);
+
+      tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+      tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+
       subscription_ =
         this->create_subscription<tf2_msgs::msg::TFMessage>("/tf", 10, bind(&Camera::tf_callback, this, std::placeholders::_1));
 
-      service =
+      service_ =
         this->create_service<group33_assignment_1_interfaces::srv::PoseService>("goal_detection", std::bind(&Camera::handle_service, this, std::placeholders::_1, std::placeholders::_2));
     }
     private:
+      std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+      std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
       Subscription<tf2_msgs::msg::TFMessage>::SharedPtr subscription_;
-      Service<group33_assignment_1_interfaces::srv::PoseService>::SharedPtr service;
+      Service<group33_assignment_1_interfaces::srv::PoseService>::SharedPtr service_;
+      geometry_msgs::msg::TransformStamped tag1_camera;
+      geometry_msgs::msg::TransformStamped tag2_camera;
       geometry_msgs::msg::PoseArray poses_;
       bool apriltags_ = false;
 
@@ -43,7 +54,6 @@ class Camera : public Node
         if(apriltags_){
           return;
         }
-        poses_.poses.resize(2);
         bool apriltag1_found = false;
         bool apriltag2_found = false;
 
@@ -51,25 +61,52 @@ class Camera : public Node
           const string &frame = tf.child_frame_id;
 
           if (frame == "apriltag1"){
-            poses_.poses[0].position.x = tf.transform.translation.x;
-            poses_.poses[0].position.y = tf.transform.translation.y;
-            poses_.poses[0].position.z = tf.transform.translation.z;
-            poses_.poses[0].orientation = tf.transform.rotation;
+            tag1_camera = tf;
             apriltag1_found = true;
           }
           if (frame == "apriltag2"){
-            poses_.poses[1].position.x = tf.transform.translation.x;
-            poses_.poses[1].position.y = tf.transform.translation.y;
-            poses_.poses[1].position.z = tf.transform.translation.z;
-            poses_.poses[1].orientation = tf.transform.rotation;
+            tag2_camera = tf;
             apriltag2_found = true;
           }
         }
         if(apriltag1_found && apriltag2_found){
+          transform_poses();
           apriltags_ = true;
           RCLCPP_INFO(rclcpp::get_logger("camera"), "Both Apriltags found: pose0(%.2f, %.2f, %.2f), pose1(%.2f, %.2f, %.2f)",
             poses_.poses[0].position.x, poses_.poses[0].position.y, poses_.poses[0].position.z,
             poses_.poses[1].position.x, poses_.poses[1].position.y, poses_.poses[1].position.z);
+        }
+      }
+
+      void transform_poses(){
+        poses_.poses.resize(2);
+
+        //converting apriltag poses w.r.t odom
+        geometry_msgs::msg::Pose tag1_pose_camera;
+        tag1_pose_camera.position.x = tag1_camera.transform.translation.x;
+        tag1_pose_camera.position.y = tag1_camera.transform.translation.y;
+        tag1_pose_camera.position.z = tag1_camera.transform.translation.z;
+        tag1_pose_camera.orientation = tag1_camera.transform.rotation;
+        
+        geometry_msgs::msg::Pose tag2_pose_camera;
+        tag2_pose_camera.position.x = tag2_camera.transform.translation.x;
+        tag2_pose_camera.position.y = tag2_camera.transform.translation.y;
+        tag2_pose_camera.position.z = tag2_camera.transform.translation.z;
+        tag2_pose_camera.orientation = tag2_camera.transform.rotation;
+
+        std::string source_frame = tag1_camera.header.frame_id;
+        std::string target_frame = "odom";
+
+        try {
+          geometry_msgs::msg::TransformStamped transform =  tf_buffer_->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
+
+          tf2::doTransform(tag1_pose_camera, poses_.poses[0], transform);
+          tf2::doTransform(tag2_pose_camera, poses_.poses[1], transform);
+
+          poses_.header.frame_id = target_frame;
+          poses_.header.stamp = this->now();
+        } catch (tf2::TransformException &ex) {
+          RCLCPP_WARN(this->get_logger(), "No transformation found relative to odom: %s", ex.what());
         }
       }
 
