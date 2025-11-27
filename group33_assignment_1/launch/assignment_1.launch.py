@@ -9,7 +9,7 @@ def generate_launch_description():
     apriltag_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution([
-                FindPackageShare('group33_assignment_1'),
+                FindPackageShare('group33_apriltag_ros'),
                 'launch',
                 'camera_36h11.launch.py'
             ])

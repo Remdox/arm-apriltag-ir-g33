@@ -30,8 +30,8 @@ def generate_launch_description():
                 ],
                 parameters=[
                     PathJoinSubstitution([
-                        FindPackageShare('group33_assignment_1'),
-                        'config',
+                        FindPackageShare('group33_apriltag_ros'),
+                        'cfg',
                         'tags_36h11.yaml'
                     ]),
                     {'camera_frame': 'odom'},
