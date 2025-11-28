@@ -273,14 +273,17 @@ class Robot : public rclcpp::Node{
       ss << "Estimated time remaining (s): " << feedback->estimated_time_remaining.sec  << std::endl;
       ss << "Distance remaining (m): " << feedback->distance_remaining  << std::endl;
 
-      RCLCPP_INFO(this->get_logger(),
-                  if(feedbackCancelPolicy_false)){ss.str().c_str());
+      RCLCPP_INFO(this->get_logger(), ss.str().c_str());
 
+      /* check if the policy is null is not strictly needed in this case, but useful in general if not defined */
+      if(feedbackCancelPolicy_){
+        if(feedbackCancelPolicy_()){
           RCLCPP_INFO(this->get_logger(), "Feedback instructed to cancel the goal");
           if(goalHandle){
             auto cancelFuture = navigateToPoseClient_->async_cancel_goal(goalHandle);
           }
           else RCLCPP_ERROR(this->get_logger(), "No goal to cancel!");
+        }
       }
     }
 
