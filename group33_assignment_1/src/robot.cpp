@@ -6,19 +6,23 @@
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <geometry_msgs/msg/twist.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
-#include "nav2_msgs/action/navigate_to_pose.hpp"
+#include <nav2_msgs/action/navigate_to_pose.hpp>
 
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
-
 #include <tf2/exceptions.h>
 
 #include <memory>
 #include <chrono>
 #include <stdlib.h>
 #include <sstream>
+#include <cmath>
+
+#define _USE_MATH_DEFINES
 
 using namespace std::chrono_literals;
 
@@ -31,7 +35,7 @@ class Robot : public rclcpp::Node{
       tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
       /* Lidar topic Management */
-      lidarSubscription_ = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", 10, std::bind(&Robot::detectTables, this, std::placeholders::_1));
+      lidarSubscription_ = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", 10, std::bind(&Robot::scanEnvironment, this, std::placeholders::_1));
       // std::placeholders::_1 is the request you need to pass to findTables, and that will be passed by ROS2
       // 10 QoS Depth -> history queue
 
@@ -51,11 +55,15 @@ class Robot : public rclcpp::Node{
           RCLCPP_INFO(this->get_logger(), "AprilTags not ready yet. Retrying...");
           rclcpp::sleep_for(500ms);
         }
-      } while ((cameraResponse_->provided_poses.poses.empty()) && rclcpp::ok());
+      }while((cameraResponse_->provided_poses.poses.empty()) && rclcpp::ok());
 
       /* Navigation  */
-      feedbackCancelPolicy_ = [this](){return false;};
+      feedbackCancelPolicy_ = [](){return false;};
+      succededResultPolicy_ = nullptr;
       canceledResultPolicy_ = nullptr;
+      odomSubscription_ = this->create_subscription<nav_msgs::msg::Odometry>("/odom", 10, std::bind(&Robot::updateOdomRobotPose, this, std::placeholders::_1));
+      velPublisher_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+      target_pose_reached_ = false;
 
       rclcpp::sleep_for(std::chrono::seconds(2));
       initializeRobotLocalization();
@@ -66,7 +74,6 @@ class Robot : public rclcpp::Node{
       // while navigating, check for obstacles such as tables
       // or, alternatively, check for tabels after reaching destination
       tablesPublisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("/tables", 10);
-      //detectTables();
 
     }
 
@@ -112,8 +119,15 @@ class Robot : public rclcpp::Node{
     geometry_msgs::msg::PoseStamped currentPose_;
     geometry_msgs::msg::PoseStamped targetPose_;
     rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr navigateToPoseClient_;
-    std::function<void()> canceledResultPolicy_;
     std::function<bool()> feedbackCancelPolicy_;
+    std::function<void()> succededResultPolicy_;
+    std::function<void()> canceledResultPolicy_;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSubscription_;
+    geometry_msgs::msg::PoseStamped odomCurrentPose_;
+    rclcpp::TimerBase::SharedPtr customAlgorithmTimer_;
+    float yCorridorCentralLine_;
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr velPublisher_;
+    bool target_pose_reached_;
 
     // transforms
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -122,7 +136,9 @@ class Robot : public rclcpp::Node{
     // lidar / tables detection
     rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr lidarSubscription_;
     rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr tablesPublisher_;
+    sensor_msgs::msg::LaserScan::SharedPtr scan_;
     geometry_msgs::msg::PoseArray tablesPose_;
+
 
     void initializeRobotLocalization(){
       // TODO: fix problem where navigation doesn't start because initialPose is not set
@@ -139,7 +155,6 @@ class Robot : public rclcpp::Node{
 
       // publishing initial pose of the robot
       initialPosePublisher_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("/initialpose", 10);
-      initialPose_.header.stamp = this->now();
       initialPose_.header.frame_id = "map";
       initialPose_.pose.pose.position.x = 0.0;
       initialPose_.pose.pose.position.y = 0.0;
@@ -147,7 +162,17 @@ class Robot : public rclcpp::Node{
       initialPose_.pose.pose.orientation.w = 1.0;
 
       RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "publishing initial pose...");
-      initialPosePublisher_->publish(initialPose_);
+      /* base_scan messages interfere with AMCL getting the initialpose message.. so we send it a few times more */
+      for(int i = 0; i < 3; i++){
+        initialPose_.header.stamp = this->now();
+        while(!tf_buffer_->canTransform("odom", "base_footprint", tf2::TimePointZero, 0s)){
+          RCLCPP_WARN(this->get_logger(), "Waiting for transform from base_footprint to odom to be available...");
+          initialPose_.header.stamp = this->now();
+          rclcpp::sleep_for(std::chrono::milliseconds(500));
+        }
+        initialPosePublisher_->publish(initialPose_);
+        rclcpp::sleep_for(std::chrono::milliseconds(800));
+      }
     }
 
     void startNavigation(geometry_msgs::msg::PoseStamped goalPose){
@@ -184,8 +209,9 @@ class Robot : public rclcpp::Node{
       geometry_msgs::msg::PoseStamped goal_stamped;
 
       // TODO: temp pose
-      /*goal.position.x = 12.0;
-      goal.position.y = -2.5;
+      /*
+       * goal.position.x = 12.0;
+         goal.position.y = -2.5;
       */
 
       auto poses = cameraResponse_->provided_poses.poses;
@@ -223,24 +249,85 @@ class Robot : public rclcpp::Node{
       this->navigateToPoseClient_->async_send_goal(goalRequest, sendGoalOptions);
     }
 
+    void scanEnvironment(const sensor_msgs::msg::LaserScan::SharedPtr scan){
+      this->scan_ = scan;
+      if(!target_pose_reached_){
+        return;
+      } else{
+        // detectTables(scan);
+      }
+    }
+
+    void updateOdomRobotPose(const nav_msgs::msg::Odometry::SharedPtr odom){
+      this->odomCurrentPose_.header = odom->header;
+      this->odomCurrentPose_.pose = odom->pose.pose;
+      RCLCPP_INFO(this->get_logger(), "ODOM UPDATE: %f", odomCurrentPose_.pose.position.x);
+    }
+
+    void updateMapRobotPose(){
+      auto timeout = tf2::Duration(std::chrono::milliseconds(1500));
+      auto poseTimestamp = rclcpp::Time(odomCurrentPose_.header.stamp);
+      RCLCPP_INFO(this->get_logger(), "@@ Current_pose_x before update: %f \n", currentPose_.pose.position.x);
+      if (!tf_buffer_->canTransform("map", "odom", poseTimestamp, tf2::Duration(0))) {
+        RCLCPP_WARN(this->get_logger(), "Can't transform from 'odom' to 'map' (TF non disponibile). Skipping update.");
+        return;
+      }
+      try{
+        auto transformStamped = tf_buffer_->lookupTransform("map", "odom", poseTimestamp, timeout);
+
+        tf2::doTransform(odomCurrentPose_, currentPose_, transformStamped);
+        currentPose_.header.stamp = this->get_clock()->now();
+        RCLCPP_INFO(this->get_logger(), "Current_pose_x after update: %f @@ \n", currentPose_.pose.position.x);
+      }
+      catch(const tf2::TransformException &e){
+        RCLCPP_ERROR(this->get_logger(), "Error during transform from 'odom to 'map': %s. Shutting down...", e.what());
+      }
+    }
+
     void useCustomAlgorithm(){
       feedbackCancelPolicy_ = [this](){return this->checkRobotInCorridor(6);};
       canceledResultPolicy_ = [this](){
         RCLCPP_WARN(this->get_logger(), "--- Goal canceled in order to stop using the CUSTOM algorithm ---\n");
-        feedbackCancelPolicy_ = [this](){return false;};
+        feedbackCancelPolicy_ = [](){return false;};
         canceledResultPolicy_ = nullptr;
+        succededResultPolicy_ = [this](){target_pose_reached_ = true;};
         this->sendGoal(targetPose_);
       };
+      auto period = std::chrono::milliseconds(150);
+      /* the timer is useful to get a non-blocking loop for running the algorithm
+       * (= the callback updating odomPose_ is still called and currentPose_ remains accurate) */
+      yCorridorCentralLine_ = currentPose_.pose.position.y;
+      customAlgorithmTimer_ = this->create_wall_timer(period, std::bind(&Robot::customAlgorithmLoop, this));
+    }
 
-      geometry_msgs::msg::PoseStamped endOfCorridorPose;
-      endOfCorridorPose.header.stamp = this->now();
-      endOfCorridorPose.header.frame_id = "map";
-      endOfCorridorPose.pose.position.x = 7.0;
-      endOfCorridorPose.pose.position.y = 0.0;
-      endOfCorridorPose.pose.orientation.z = 0.0;
-      endOfCorridorPose.pose.orientation.w = 1.0;
+    void customAlgorithmLoop(){
+      if(feedbackCancelPolicy_()){
+        /* CUSTOM algorithm TERMINATION logic */
+        customAlgorithmTimer_->cancel();
+        auto vel = std::make_unique<geometry_msgs::msg::Twist>();
+        vel->linear.x = 0.0;
+        vel->angular.z = 0.0;
+        velPublisher_->publish(std::move(vel));
 
-      this->sendGoal(endOfCorridorPose);
+        canceledResultPolicy_();
+        return;
+      }
+      /* CUSTOM algorithm loop: simple proportional control of the error over the distance from the central line */
+      /* Note: even a simple vel->angular.z = 0 would kind of work for reaching this short corridor */
+      /* robot direction of travel is the 0rad start angle of /scan */
+      float currentY = currentPose_.pose.position.y;
+      float yError = yCorridorCentralLine_ - currentY;
+      const float MAX_ANGULAR_VEL = 0.5;
+      float proportionalSteering = 0.5 * yError;
+
+      proportionalSteering = std::min(std::max(proportionalSteering, -MAX_ANGULAR_VEL), MAX_ANGULAR_VEL);
+      auto vel = std::make_unique<geometry_msgs::msg::Twist>();
+      vel->linear.x = 1.0;
+      vel->angular.z = proportionalSteering;
+
+      RCLCPP_INFO(this->get_logger(), "Steering: %.2f", vel->angular.z);
+      velPublisher_->publish(std::move(vel));
+      updateMapRobotPose();
     }
 
 
@@ -255,9 +342,7 @@ class Robot : public rclcpp::Node{
     }
 
     int checkRobotInCorridor(int maxRobotPosition){
-      if(currentPose_.pose.position.x > maxRobotPosition){
-          return true;
-      }
+      if(currentPose_.pose.position.x > maxRobotPosition) return true;
       else return false;
     }
 
@@ -275,7 +360,7 @@ class Robot : public rclcpp::Node{
 
       RCLCPP_INFO(this->get_logger(), ss.str().c_str());
 
-      /* check if the policy is null is not strictly needed in this case, but useful in general if not defined */
+      /* check if the policy is null is not strictly needed in this case, but useful in general if not initialized */
       if(feedbackCancelPolicy_){
         if(feedbackCancelPolicy_()){
           RCLCPP_INFO(this->get_logger(), "Feedback instructed to cancel the goal");
@@ -298,6 +383,9 @@ class Robot : public rclcpp::Node{
              << goalPose.pose.position.y << ", "
              << goalPose.pose.position.z << ")\n";
           RCLCPP_INFO(this->get_logger(), ss.str().c_str());
+          if(succededResultPolicy_){
+            succededResultPolicy_();
+          }
           break;
         case rclcpp_action::ResultCode::ABORTED:
           ss << "Goal was aborted" << std::endl;
