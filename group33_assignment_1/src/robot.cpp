@@ -254,7 +254,7 @@ class Robot : public rclcpp::Node{
       if(!target_pose_reached_){
         return;
       } else{
-        // detectTables(scan);
+        detectTables(scan);
       }
     }
 
@@ -409,9 +409,88 @@ class Robot : public rclcpp::Node{
       }
     }
 
-    // TODO: parameter name: scan
-    void detectTables(const sensor_msgs::msg::LaserScan::SharedPtr){
+    void detectTables(const sensor_msgs::msg::LaserScan::SharedPtr scan){
+      geometry_msgs::msg::PoseArray current_tables_poses;
+      current_tables_poses.header.stamp = this->now();
+      current_tables_poses.header.frame_id = scan->header.frame_id;
 
+      auto scannedAnglesDistance = &scan->ranges;
+      double currentSequenceDistance = 0;
+      double currentSequenceMaxDifference = 0.20; // max_differences between two consecutive measurements
+      double currentSequenceNumRanges = 0;
+      double distanceCurrentRangeFromSequence = 0;
+      int minObjectSizeInRangeIncrements = 4;
+      int maxObjectSizeInRangeIncrements = 20;
+      double minTableDiameter = 0.05;
+      double maxTableDiameter = 0.40;
+      double currentSequenceRangesSum = 0;
+      int currentClusterStart = -1;
+
+      for(long unsigned i=0; i < scannedAnglesDistance->size(); i++){
+        if(currentSequenceDistance == 0){
+          currentSequenceDistance = scannedAnglesDistance->at(i);
+          currentSequenceNumRanges = 1;
+        }else{
+          distanceCurrentRangeFromSequence = std::abs(scannedAnglesDistance->at(i) - currentSequenceDistance);
+          /* if a high distance difference is found, then there could be an apple */
+          if(distanceCurrentRangeFromSequence > currentSequenceMaxDifference){
+            if(currentSequenceNumRanges >= minObjectSizeInRangeIncrements && currentSequenceNumRanges <= maxObjectSizeInRangeIncrements){
+              /* Computation of the pose of the table*/
+              double tableAvgRanges = currentSequenceRangesSum / currentSequenceNumRanges;
+              double estimatedWidth = tableAvgRanges * currentSequenceNumRanges * scan->angle_increment;
+
+              if(estimatedWidth >= minTableDiameter && estimatedWidth <= maxTableDiameter){
+                double tableMiddleNumRanges = currentClusterStart + currentSequenceNumRanges / 2.0;
+                double tableMiddleAngle = scan->angle_min + tableMiddleNumRanges * scan->angle_increment;
+
+                geometry_msgs::msg::Pose tablePose;
+                tablePose.position.x = tableAvgRanges * std::cos(tableMiddleAngle);
+                tablePose.position.y = tableAvgRanges * std::sin(tableMiddleAngle);
+                tablePose.orientation.w = 1.0;
+
+                current_tables_poses.poses.push_back(tablePose);
+              }
+            }
+            currentSequenceDistance = scannedAnglesDistance->at(i);
+            currentSequenceNumRanges = 1;
+            // pose variables init
+            currentSequenceRangesSum = scannedAnglesDistance->at(i);
+            currentClusterStart = i;
+          }else{
+            currentSequenceDistance = scannedAnglesDistance->at(i);
+            currentSequenceNumRanges++;
+            currentSequenceRangesSum += scannedAnglesDistance->at(i);
+          }
+        }
+      }
+
+      // Pose w.r.t odom
+      geometry_msgs::msg::PoseArray table_poses_odom;
+      table_poses_odom.header.stamp = this->now();
+      table_poses_odom.header.frame_id = "odom";
+
+      std::string source_frame = current_tables_poses.header.frame_id;
+      std::string target_frame = "odom";
+
+      try {
+        geometry_msgs::msg::TransformStamped transform =  tf_buffer_->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
+        for (const auto& table_pose_lidar : current_tables_poses.poses) {
+          geometry_msgs::msg::Pose table_pose_odom;
+
+          tf2::doTransform(table_pose_lidar, table_pose_odom, transform);
+
+          table_poses_odom.poses.push_back(table_pose_odom);
+        }
+        tablesPublisher_->publish(table_poses_odom);
+        RCLCPP_INFO(this->get_logger(), "Published %lu tables poses relative to odom", table_poses_odom.poses.size());
+        RCLCPP_INFO(this->get_logger(), "Tables positions:");
+        for(size_t i=0; i < table_poses_odom.poses.size(); i++){
+          const auto& pose = table_poses_odom.poses[i];
+          RCLCPP_INFO(this->get_logger(), "Table %zu: (%.2f, %.2f)", i+1, pose.position.x, pose.position.y);
+        }
+      } catch (tf2::TransformException &ex) {
+        RCLCPP_WARN(this->get_logger(), "No transformation found relative to odom: %s", ex.what());
+      }
     }
 };
 
