@@ -248,7 +248,7 @@ class Robot : public rclcpp::Node{
       lifeCycleRequest->command = 0; // 0 = STARTUP
       std::shared_ptr<nav2_msgs::srv::ManageLifecycleNodes::Response> lifecycleResponse;
       int requestSuccessCode = -1;
-      while(requestSuccessCode != 0){
+      do{
         requestSuccessCode = this->makeServiceRequest<nav2_msgs::srv::ManageLifecycleNodes>(navigationLifecycleService_, lifeCycleRequest, lifecycleResponse, "lifecycle_manager_navigation/manage_nodes", 3s);
         if(requestSuccessCode == 3){
           RCLCPP_WARN(this->get_logger(), "Can't start nav2 navigation node by timeout. Re-trying...");
@@ -256,10 +256,10 @@ class Robot : public rclcpp::Node{
         }
         else if(requestSuccessCode != 0){
           RCLCPP_ERROR(this->get_logger(), "Can't start nav2 navigation node. Shutting down...");
-          rclcpp::shutdown();
+          break;
         }
-
-      }
+      }while(requestSuccessCode == 3);
+      if(requestSuccessCode != 0) rclcpp::shutdown();
 
       /* sending destination to navigate_to_pose action */
       navigateToPoseClient_ = rclcpp_action::create_client<nav2_msgs::action::NavigateToPose>(this, "navigate_to_pose");
