@@ -71,17 +71,18 @@ The Robot node had to send the request to the Camera, compute the goal position 
 The main methods of the node:
 \begin{itemize}
     \item \texttt{initializeRobotLocalization} is the method responsible for starting the Nav2 localization lifecycle node through the \texttt{ManageLifecycleNodes} service call and for publishing the initial pose on the \texttt{/initialpose} topic;
-    \item \texttt{startNavigation}
+    \item \texttt{startNavigation} starts the Nav2 navigation lifecycle node, initializes the \texttt{NavigateToPose} action client and calls the \texttt{sendGoal} method;
     \item \texttt{computeGoal} is the method that calculates the target \texttt{PoseStamped} by computing an intermediate point between the two AprilTag poses received from the Camera Service response;
-    \item \texttt{sendGoal}
-    \item \texttt{customAlgorithmLoop}
-    \item \texttt{detectTables}
+    \item \texttt{sendGoal} sends asynchronously the goal pose to the Nav2 action server, configuring three callback functions (\texttt{goal\_response\_callback}, \texttt{feedback\_callback}, \texttt{result\_callback}) to monitor the results;
+    \item \texttt{customAlgorithmLoop} is the method used for navigation inside the corridor. It publishes \texttt{geometry\_msgs/msg/Twist} commands to \texttt{/cmd\_vel} topic to control the movement of the robot inside the corridor. At the end of the corridor, the Nav2 navigation is resumed;
+    \item \texttt{detectTables} is the method that uses \texttt{LaserScan} data to detect the tables in tha Ias lab. It uses two conditions based on the distance difference and the estimated width to identify and distinguish the tables. It then calculates their poses, transforms them from LiDAR frame to \texttt{odom} frame using the TF buffer, and publishes the final array \texttt{table\_poses\_odom} on the \texttt{/tables} topic.
 \end{itemize}
+The Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 \setcounter{figure}{0}
 \begin{figure}[h]
     \centering
-    \includegraphics[width=0.85\linewidth]{assets/uml.png}
-    \caption{}
+    \includegraphics[width=0.76\linewidth]{assets/uml.png}
+    \caption{UML diagram of the project}
     \label{fig:uml}
 \end{figure}
 
