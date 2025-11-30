@@ -18,8 +18,8 @@
 \pagenumbering{arabic}
 \setcounter{page}{1}
 
-\section*{1\quad Important Informations}
-\addcontentsline{toc}{section}{1\quad Important Informations}
+\section*{1\quad Important Information}
+\addcontentsline{toc}{section}{1\quad Important Information}
 This project was developed by group 33.
 The members of the group are:
 \begin{itemize}
@@ -40,20 +40,20 @@ The project is divided into three packages:
 \end{itemize}
 In the main package there are the Robot node and the Camera node.
 The Robot node, defined as the client node, had to: send a request to the service node and wait for the response; calculate the target position to reach based on the response; navigate to the target position; detect the tables using the lidar scanner. \\
-The Camera node, defined as the service node, had to: wait for a request; detect the positions of the apriltags; send the positions to the client node. \\
+The Camera node, defined as the service node, had to: wait for a request; detect the positions of the apriltags; sends the positions to the client node. \\
 The interfaces package is used to define the structure of the request and the response. \\
 The \texttt{apriltag\_ros} package is used to find the position of the apriltags. In fact, this package implements the AprilTag node to detect AprilTags in images and publish their pose.
 \newline
 
 \section*{3\quad Implementation}
 \addcontentsline{toc}{section}{3\quad Implementation}
-The package \texttt{group33\_apriltag\_ros} was essential for the detection of the AprilTags. \\
+The package \texttt{group33\_apriltag\_ros} is used for the detection of the AprilTags. \\
 The AprilTag node subscribes via a \texttt{image\_transport::CameraSubscriber} to rectified images on topic \texttt{/image\_rect} and also to the topic \texttt{/camera\_info} and then, publishes the tag poses on the topic \texttt{/tf}. \\
 In our project, two files of this package were modified: \texttt{tags\_36h11.yaml} and \texttt{camera\_36h11.launch\allowbreak.yml}. \\
 The first one is a configuration file, where were modified the size of the tags (in the assignment the size was of 0.050 meters) and the tag IDs (that were 01 and 10).
-In addition, to pubblish the poses on \texttt{/tf} the parameter \texttt{publish\_tf = True} was added in the detector part. \\
+In addition, to publish the poses on \texttt{/tf} the parameter \texttt{publish\_tf = True} was added in the detector part. \\
 The second one is the launch file for the \texttt{apriltag\_ros} repository. 
-We converted it in a python file and we modified it in order to send to ApriltgaNode the image rectified and the informations of the camera from \texttt{/rgb\_camera/image} and \texttt{/rgb\_camera/camera\_info}. \\
+We converted it into a python file and we modified it in order to send to ApriltagNode the image rectified and the informations of the camera from \texttt{/rgb\_camera/image} and \texttt{/rgb\_camera/camera\_info}. \\
 \newline
 The package \texttt{group33\_assignment\_1\_interfaces} contains the \texttt{PoseService.srv} file, which defines the structure of the request and the response of the service.
 The request is an \texttt{int} that represents the number of the request and the response is a \texttt{geometry\_msgs::PoseArray} that contains the poses of the two AprilTags. \\
@@ -62,9 +62,9 @@ In the package \texttt{group33\_assignment\_1} are placed the Robot node and the
 The Camera node had to wait for the request from Robot node, subscribe to the \texttt{/tf} topic in order to receive the poses of the AprilTags, and to send them to the Robot node through a service.
 The main methods of this node:
 \begin{itemize}
-    \item \texttt{tf\_callback} is the callback function for the subscritpion to the \texttt{/tf} topic (type: \texttt{tf2\_msgs/msg\allowbreak/TFMessage}). It is used to intercept the \texttt{apriltag1} and \texttt{apriltag2} \texttt{TransformStamped} messages published by the AprilTag node;
-    \item \texttt{transform\_poses} is called from the \texttt{tf\_callback} method and is responsible for transforming the tag poses from the camera frame to the \texttt{odom} frame. It uses the \texttt{tf2\_ros::Buffer} to perform a \texttt{lookupTransform} between the two frames before applying the transformation using \texttt{tf2::doTransform};
-    \item \texttt{handle\_service} is the service callback, which send the AprilTags poses to the Robot by assigning the values of the positions stored in \texttt{poses\_} to the \texttt{response->provided\_poses} field.
+    \item \texttt{tf\_callback} is the callback function for the subscription to the \texttt{/tf} topic (type: \texttt{tf2\_msgs/msg\allowbreak/TFMessage}). It is used to intercept the \texttt{apriltag1} and \texttt{apriltag2} \texttt{TransformStamped} messages published by the AprilTag node;
+    \item \texttt{transform\_poses} is called from the \texttt{tf\_callback} method and is responsible for transforming the tag poses from the camera frame to the \texttt{odom} frame.
+    \item \texttt{handle\_service} is the service callback, which sends the AprilTags poses to the Robot.
 \end{itemize}
 \noindent
 The Robot node had to send the request to the Camera, compute the goal position after receiving AprilTags positions, navigate to goal position and detect the tables.
@@ -72,11 +72,14 @@ The main methods of the node:
 \begin{itemize}
     \item \texttt{initializeRobotLocalization} is the method responsible for starting the Nav2 localization lifecycle node through the \texttt{ManageLifecycleNodes} service call and for publishing the initial pose on the \texttt{/initialpose} topic;
     \item \texttt{startNavigation} starts the Nav2 navigation lifecycle node, initializes the \texttt{NavigateToPose} action client and calls the \texttt{sendGoal} method;
+    \item \texttt{makeServiceRequest} is a generic function used for making a request to any kind of service specified. The design of this function allows to use it with flexibility for both the \texttt{camerService\_} and the \texttt{localizationLifecycleService\_} services that we use.
     \item \texttt{computeGoal} is the method that calculates the target \texttt{PoseStamped} by computing an intermediate point between the two AprilTag poses received from the Camera Service response;
-    \item \texttt{sendGoal} sends asynchronously the goal pose to the Nav2 action server, configuring three callback functions (\texttt{goal\_response\_callback}, \texttt{feedback\_callback}, \texttt{result\_callback}) to monitor the results;
-    \item \texttt{customAlgorithmLoop} is the method used for navigation inside the corridor. It publishes \texttt{geometry\_msgs/msg/Twist} commands to \texttt{/cmd\_vel} topic to control the movement of the robot inside the corridor. At the end of the corridor, the Nav2 navigation is resumed;
+    \item \texttt{feedbackCallback} and \texttt{resultCallback} are designed to be as re-usable as possible by having the possibility to define 3 different policies: the first for canceling the goal during feedback (if the conditions defined by the policy are met), the second one for instructing what to do after the navigation is canceled, and the third one for instructing what to do after the navigation task is completed. Since the policies can be defined zero, one or multiple times, it provides a lot of flexibility to define them as polymorphic function wrappers.
+    \item \texttt{customAlgorithmLoop} is the method used for navigation inside the corridor. It publishes \texttt{geometry\_msgs/msg/Twist} commands to \texttt{/cmd\_vel} topic to control the movement of the robot inside the corridor. At the end of the corridor, the Nav2 navigation is resumed; More details on the algorithm used in the Issues section and in the doxygen documentation.
     \item \texttt{detectTables} is the method that uses \texttt{LaserScan} data to detect the tables in tha Ias lab. It uses two conditions based on the distance difference and the estimated width to identify and distinguish the tables. It then calculates their poses, transforms them from LiDAR frame to \texttt{odom} frame using the TF buffer, and publishes the final array \texttt{table\_poses\_odom} on the \texttt{/tables} topic.
 \end{itemize}
+Check out the doxygen documentation in \path{doxygen_docs/html/index.html} for more details.
+
 The Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 \setcounter{figure}{0}
 \begin{figure}[h]
@@ -92,7 +95,25 @@ The Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 % inserire foto di quando il robot raggiunge la posizione finale
 % Inserire echo delle pose dei tavoli
 
+\section*{4\quad Issues and how we solved them}
+\addcontentsline{toc}{section}{5\quad Issues and how we solved them}
+\begin{itemize}
+    \item Sometimes when launching the project, the initial pose is published by \texttt{initializeRobotLocalization()} in \texttt{\/initialpose}, but AMCL either doesn't register it as received or it receives it with too much delay, so that it can't perform the tranform \texttt{[base\_footprint]->[odom]}. 
+          This caused the program to be blocked during the startup of the nav2 navigation node. Different iterations of possible solutions were tried, including checking the availability of the transform for the timestamp of the pose before sending it and sending the initial pose multiple times.
+          The solution has been found by adding an optional parameter of timeout to \texttt{makeServiceRequest()}. When the timeout occurs, the function returns the error to \texttt{startNavigation()}, which then repeats the publishing of the initial pose and sends a new request.
+          This turned out to be the solution that completely solved the problem, since the AMCL eventually receives the message and performs the transform.
+    \item \texttt{customAlgorithmLoop} was iterated as well. At first the most naive algorithm was used as a prototype: just set the linear velocity as a constant and with no angular velocity.
+          Then we introduced the idea to measure the distance from the walls, but we felt the result was not good enough. So in the end we settled on just using an initial horizontal line as reference and make the robot navigate near that line.
+    \item There is still a known issue where it can seldom happen that when launching the project no data is published to the \texttt{/tf} topic. This could have something to do with how the previous simulation has been stopped, but we are still not sure. You know when this problem occurs since the map doesn't show up in Rviz.
+\end{itemize}
+
 \section*{5\quad AI Usage}
-\addcontentsline{toc}{section}{5\quad AI Usage}
+\addcontentsline{toc}{section}{6\quad AI Usage}
+AI has been useful during debugging and for writing some parts of the code.
+In particular: for finding the method \texttt{this->get\_node\_base\_interface()} in makeServiceRequest; 
+for finding errors in some of the transforms used; for suggesting a more compact min-max formula for the steering;
+for finding bugs and corner cases in detectTables; for suggesting the idea to use polar coordinates for the poses of the tables;
+for suggesting to approximate the diameter of the tables as the arc of the circle subtended by the angle.
+
 
 \end{document}

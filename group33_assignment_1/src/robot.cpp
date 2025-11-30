@@ -113,7 +113,7 @@ class Robot : public rclcpp::Node{
     geometry_msgs::msg::PoseArray tablesPose_;
 
     /** \brief Generic function for making a request to a service, used in our case for
-     * camerService_ and  localizationLifecycleService_
+     * cameraService_ and  localizationLifecycleService_
      * @param client the client object interacting with the service
      * @param request the request object to use for the service
      * @param response the response address where the service will store the result of the call
