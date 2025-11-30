@@ -23,6 +23,10 @@ using namespace std::chrono_literals;
 class Camera : public Node
 {
   public:
+    /** \brief Handles the detection of the apriltags and passes their poses to the robot.
+     * @see tf_callback()
+     * @see handle_service(const shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Request> request, shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Response> response)
+    */
     Camera() : Node("camera")
     {
       RCLCPP_INFO(rclcpp::get_logger("camera"), "Ready to extract apriltag poses");
@@ -50,6 +54,11 @@ class Camera : public Node
       geometry_msgs::msg::PoseArray poses_;
       bool apriltags_ = false;
 
+      /** \brief Callback used for the messages of the /tf topic subscription.
+      * @details Checks if the apriltags are found and extracts their poses.
+      * @param msg that comes from the /tf topic.
+      * @see transform_poses()
+      */
       void tf_callback(const tf2_msgs::msg::TFMessage::SharedPtr msg){
         if(apriltags_){
           return;
@@ -78,6 +87,9 @@ class Camera : public Node
         }
       }
 
+      /** \brief Transforms the poses w.r.t the odom reference frame.
+      * @see tf_callback(const tf2_msgs::msg::TFMessage::SharedPtr)
+      */
       void transform_poses(){
         poses_.poses.resize(2);
 
@@ -110,6 +122,12 @@ class Camera : public Node
         }
       }
 
+     /** \brief Makes a request to the service goal_detection for receiving the apriltag
+      * poses given by apriltag_ros.
+      * @param request the request object to use for the service.
+      * @param response the response address where the service will store the result of the call.
+      * @see Camera::Camera()
+      */
       void handle_service(const shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Request> request, shared_ptr<group33_assignment_1_interfaces::srv::PoseService::Response> response){
         (void) request;
         if(!apriltags_){

@@ -30,14 +30,21 @@ class Robot : public rclcpp::Node{
 
   public:
 
+    /** \brief Constructor that handles navigation of the robot and detection of the tables.
+     * @details The constructor:
+     * - Subscribes the robot to the /scan topic and updates its data as the lidar scans the scanEnvironment;
+     * - Has a robust communication with the camera, where it waits for receiving the poses of the apriltags;
+     * - Computes the destination and sends the goal to the nav2 navigation node;
+     * - Cancels the nav2 navigation goal and starts its own custom navigation algorithm at the start of the corridor, than
+     * it stops again at the end of the corridor and resumes the nav2 navigation to the destination;
+     * - When the destination is reached, starts the detection of the tables and publishes the result to /tables w.r.t the odom frame.
+    */
     Robot() : Node("robot"){
       tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
       tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
-      /* Lidar topic Management */
+      /* Lidar topic Management and tabels detection*/
       lidarSubscription_ = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", 10, std::bind(&Robot::scanEnvironment, this, std::placeholders::_1));
-      // std::placeholders::_1 is the request you need to pass to findTables, and that will be passed by ROS2
-      // 10 QoS Depth -> history queue
 
       /* Service of communication with camera */
       cameraService_ = this->create_client<group33_assignment_1_interfaces::srv::PoseService>("goal_detection");
@@ -64,46 +71,12 @@ class Robot : public rclcpp::Node{
       odomSubscription_ = this->create_subscription<nav_msgs::msg::Odometry>("/odom", 10, std::bind(&Robot::updateOdomRobotPose, this, std::placeholders::_1));
       velPublisher_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
       target_pose_reached_ = false;
-
-      rclcpp::sleep_for(std::chrono::seconds(2));
-      initializeRobotLocalization();
-      rclcpp::sleep_for(std::chrono::seconds(4));
-      startNavigation(this->computeGoal());
-
-      /* Tables detection */
-      // while navigating, check for obstacles such as tables
-      // or, alternatively, check for tabels after reaching destination
       tablesPublisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("/tables", 10);
 
-    }
-
-    /* generic function for making a request to a service, used in our case for camerService_ and  localizationLifecycleService_ */
-    template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
-                                                 typename T::Request::SharedPtr         request,
-                                                 typename T::Response::SharedPtr       &response,
-                                                 std::string                            serviceName)
-    {
-      RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Waiting for service %s...", serviceName.c_str());
-      while(!client->wait_for_service(1s)){
-        if(!rclcpp::ok()){
-          RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Interrupted while waiting for service. Exiting.");
-          return 1;
-        }
-        RCLCPP_INFO(rclcpp::get_logger("rclpp"), "Service not available, waiting again...");
-      }
-
-      RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Sending request to service %s", serviceName.c_str());
-      auto future = client-> async_send_request(request);
-      if(rclcpp::spin_until_future_complete(this->get_node_base_interface(), future) == rclcpp::FutureReturnCode::SUCCESS){
-        RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Received response");
-      }
-      else{
-        RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Failed to call %s service", serviceName.c_str());
-        client->remove_pending_request(future);
-        return 2;
-      }
-      response = future.get();
-      return 0;
+      rclcpp::sleep_for(2s);
+      initializeRobotLocalization();
+      rclcpp::sleep_for(4s);
+      startNavigation(this->computeGoal());
     }
 
   private:
@@ -119,11 +92,11 @@ class Robot : public rclcpp::Node{
     geometry_msgs::msg::PoseStamped currentPose_;
     geometry_msgs::msg::PoseStamped targetPose_;
     rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr navigateToPoseClient_;
-    std::function<bool()> feedbackCancelPolicy_;
-    std::function<void()> succededResultPolicy_;
-    std::function<void()> canceledResultPolicy_;
+    std::function<bool()> feedbackCancelPolicy_; /** The policy can be set and changed multiple times or even be null. */
+    std::function<void()> succededResultPolicy_; /** The policy can be set and changed multiple times or even be null. */
+    std::function<void()> canceledResultPolicy_; /** The policy can be set and changed multiple times or even be null. */
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSubscription_;
-    geometry_msgs::msg::PoseStamped odomCurrentPose_;
+    geometry_msgs::msg::PoseStamped odomCurrentPose_; /** Useful for updating the current pose during the custom navigation. */
     rclcpp::TimerBase::SharedPtr customAlgorithmTimer_;
     float yCorridorCentralLine_;
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr velPublisher_;
@@ -139,9 +112,83 @@ class Robot : public rclcpp::Node{
     sensor_msgs::msg::LaserScan::SharedPtr scan_;
     geometry_msgs::msg::PoseArray tablesPose_;
 
+    /** \brief Generic function for making a request to a service, used in our case for
+     * camerService_ and  localizationLifecycleService_
+     * @param client the client object interacting with the service
+     * @param request the request object to use for the service
+     * @param response the response address where the service will store the result of the call
+     * @param serviceName the name of the service used for the logs
+     * @param msTimeout the timeout given for receiving a response from the service. To not have timeout, it can be set to 0 or even not specified at all. In this case. its overloaded alternative is called.
+     * @return An integer representing the success code for the service call.
+     * - SUCCESS: 0
+     * - INTERRUPTED: 1
+     * - FAILED: 2
+     * - TIMEOUT: 3
+     * @see makeServiceRequest(typename rclcpp::Client<T>::SharedPtr, typename T::Request::SharedPtr, typename T::Response::SharedPtr&, std::string, std::chrono::milliseconds)
+     */
+    template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
+                                                 typename T::Request::SharedPtr         request,
+                                                 typename T::Response::SharedPtr       &response,
+                                                 std::string                            serviceName,
+                                                 std::chrono::milliseconds              msTimeout)
+    {
+      RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Waiting for service %s...", serviceName.c_str());
+      while(!client->wait_for_service(1s)){
+        if(!rclcpp::ok()){
+          RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Interrupted while waiting for service. Exiting.");
+          return 1;
+        }
+        RCLCPP_INFO(rclcpp::get_logger("rclpp"), "Service not available, waiting again...");
+      }
 
+      RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Sending request to service %s", serviceName.c_str());
+      auto future = client-> async_send_request(request);
+      rclcpp::FutureReturnCode futureStatus;
+      if(msTimeout == 0ms)
+           futureStatus = rclcpp::spin_until_future_complete(this->get_node_base_interface(), future);
+      else futureStatus = rclcpp::spin_until_future_complete(this->get_node_base_interface(), future, msTimeout);
+      if(futureStatus == rclcpp::FutureReturnCode::SUCCESS)
+        RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Received response");
+      else if(futureStatus == rclcpp::FutureReturnCode::TIMEOUT){
+        RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Service call to %s timed out", serviceName.c_str());
+        return 3;
+      }
+      else{
+        RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Failed to call %s service", serviceName.c_str());
+        client->remove_pending_request(future);
+        return 2;
+      }
+      response = future.get();
+      return 0;
+    }
+
+    /** \brief Generic function for making a request to a service, used in our case for
+     * camerService_ and  localizationLifecycleService_. This version doesn't have timeout
+     * @param client the client object interacting with the service
+     * @param request the request object to use for the service
+     * @param response the response address where the service will store the result of the call
+     * @param serviceName the name of the service used for the logs
+     * @return An integer representing the success code for the service call.
+     * - SUCCESS: 0
+     * - INTERRUPTED: 1
+     * - FAILED: 2
+     * - TIMEOUT: 3
+     * @see makeServiceRequest(typename rclcpp::Client<T>::SharedPtr, typename T::Request::SharedPtr, typename T::Response::SharedPtr&, std::string, std::chrono::milliseconds)
+     */
+    template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
+                                                 typename T::Request::SharedPtr         request,
+                                                 typename T::Response::SharedPtr       &response,
+                                                 std::string                            serviceName)
+    {
+      return makeServiceRequest<T>(client, request, response, serviceName, std::chrono::milliseconds(0));
+    }
+
+
+    /** \brief Handles the start of start nav2 localization node and publishes the initial pose as the origin of the map.
+     * @see publishPose()
+     * @see startNavigation(geometry_msgs::msg::PoseStamped)
+     */
     void initializeRobotLocalization(){
-      // TODO: fix problem where navigation doesn't start because initialPose is not set
       // starting localization node
       localizationLifecycleService_ = this->create_client<nav2_msgs::srv::ManageLifecycleNodes>("/lifecycle_manager_localization/manage_nodes", 10);
       auto lifeCycleRequest = std::make_shared<nav2_msgs::srv::ManageLifecycleNodes::Request>();
@@ -151,7 +198,7 @@ class Robot : public rclcpp::Node{
       if(requestSuccessCode != 0){
         RCLCPP_ERROR(this->get_logger(), "Can't start nav2 localization node. Shutting down...");
         rclcpp::shutdown();
-      }; // TODO handle situations where startup has already been done
+      };
 
       // publishing initial pose of the robot
       initialPosePublisher_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("/initialpose", 10);
@@ -163,29 +210,56 @@ class Robot : public rclcpp::Node{
 
       RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "publishing initial pose...");
       /* base_scan messages interfere with AMCL getting the initialpose message.. so we send it a few times more */
+      publishPose();
+    }
+
+    /** \brief Robust publishing of initial pose.
+     * @details It first checks that amcl can perform the transform [base_footprint]->[odom]
+     * for a recent timestamp of the pose. Then the pose is published 3 times to have multiple opportunities for amcl to register
+     * the message.
+     * @see initializeRobotLocalization()
+     * @see startstartNavigation(geometry_msgs::msg::PoseStamped goalPose)eometry_msgs::msg::PoseStamped goalPose)
+     */
+    void publishPose(){
+      initialPose_.header.stamp = this->now();
+      while(!tf_buffer_->canTransform("odom", "base_footprint", tf2::TimePointZero, 0s)){
+        RCLCPP_WARN(this->get_logger(), "Waiting for transform from base_footprint to odom to be available...");
+        rclcpp::sleep_for(500ms);
+      }
       for(int i = 0; i < 3; i++){
-        initialPose_.header.stamp = this->now();
-        while(!tf_buffer_->canTransform("odom", "base_footprint", tf2::TimePointZero, 0s)){
-          RCLCPP_WARN(this->get_logger(), "Waiting for transform from base_footprint to odom to be available...");
-          initialPose_.header.stamp = this->now();
-          rclcpp::sleep_for(std::chrono::milliseconds(500));
-        }
         initialPosePublisher_->publish(initialPose_);
-        rclcpp::sleep_for(std::chrono::milliseconds(800));
+        rclcpp::sleep_for(800ms);
+        initialPose_.header.stamp = this->now();
       }
     }
 
+    /** \brief Handles the start of start nav2 navigation node.
+     * @details If the request for starting the node takes too long to receive
+     * a response, the function will repeat the publishing of the initial pose. This makes it extremely unlikely to have the
+     * execution of the program blocked by the nav2 navigation node not starting up due to incomplete configurations.
+     * If an unexpected error occurs, the node is shutdown by the function.
+     * @see publishPose()
+     * @see initializeRobotLocalization()
+     */
     void startNavigation(geometry_msgs::msg::PoseStamped goalPose){
       /* starting navigation node */
       navigationLifecycleService_ = this->create_client<nav2_msgs::srv::ManageLifecycleNodes>("/lifecycle_manager_navigation/manage_nodes");
       auto lifeCycleRequest = std::make_shared<nav2_msgs::srv::ManageLifecycleNodes::Request>();
       lifeCycleRequest->command = 0; // 0 = STARTUP
       std::shared_ptr<nav2_msgs::srv::ManageLifecycleNodes::Response> lifecycleResponse;
-      int requestSuccessCode = this->makeServiceRequest<nav2_msgs::srv::ManageLifecycleNodes>(navigationLifecycleService_, lifeCycleRequest, lifecycleResponse, "lifecycle_manager_navigation/manage_nodes");
-      if(requestSuccessCode != 0){
-        RCLCPP_ERROR(this->get_logger(), "Can't start nav2 navigation node. Shutting down...");
-        rclcpp::shutdown();
-      } // TODO handle situations where startup has already been done
+      int requestSuccessCode = -1;
+      while(requestSuccessCode != 0){
+        requestSuccessCode = this->makeServiceRequest<nav2_msgs::srv::ManageLifecycleNodes>(navigationLifecycleService_, lifeCycleRequest, lifecycleResponse, "lifecycle_manager_navigation/manage_nodes", 3s);
+        if(requestSuccessCode == 3){
+          RCLCPP_WARN(this->get_logger(), "Can't start nav2 navigation node by timeout. Re-trying...");
+          publishPose();
+        }
+        else if(requestSuccessCode != 0){
+          RCLCPP_ERROR(this->get_logger(), "Can't start nav2 navigation node. Shutting down...");
+          rclcpp::shutdown();
+        }
+
+      }
 
       /* sending destination to navigate_to_pose action */
       navigateToPoseClient_ = rclcpp_action::create_client<nav2_msgs::action::NavigateToPose>(this, "navigate_to_pose");
@@ -204,15 +278,12 @@ class Robot : public rclcpp::Node{
       this->sendGoal(targetPose_);
     }
 
+    /** \brief Computes the center of the two apriltag poses received by the camera.
+     * @see Robot::Robot()
+     */
     geometry_msgs::msg::PoseStamped computeGoal(){
       geometry_msgs::msg::Pose goal;
       geometry_msgs::msg::PoseStamped goal_stamped;
-
-      // TODO: temp pose
-      /*
-       * goal.position.x = 12.0;
-         goal.position.y = -2.5;
-      */
 
       auto poses = cameraResponse_->provided_poses.poses;
       goal.position.x = (poses[0].position.x + poses[1].position.x) / 2.0;
@@ -230,6 +301,10 @@ class Robot : public rclcpp::Node{
       return goal_stamped;
     }
 
+    /** \brief Prepares the goal, its options and sends it to the navigate_to_pose action.
+     * @param goalPose the timestamped pose of the destination.
+     * @see startstartNavigation(geometry_msgs::msg::PoseStamped goalPose)eometry_msgs::msg::PoseStamped)
+     */
     void sendGoal(geometry_msgs::msg::PoseStamped goalPose){
       auto goalRequest = nav2_msgs::action::NavigateToPose::Goal();
       goalRequest.pose = goalPose;
@@ -249,6 +324,10 @@ class Robot : public rclcpp::Node{
       this->navigateToPoseClient_->async_send_goal(goalRequest, sendGoalOptions);
     }
 
+    /** \brief Callback that updates the attribute scan_ with the most recent scan given by the lidar. If the target pose is reached, it calls the function for tables detection.
+     * @param scan the pointer used for the scan message received by the topi /scan.
+     * @see detectTables(const sensor_msgs::msg::LaserScan::SharedPtr)
+     */
     void scanEnvironment(const sensor_msgs::msg::LaserScan::SharedPtr scan){
       this->scan_ = scan;
       if(!target_pose_reached_){
@@ -258,16 +337,22 @@ class Robot : public rclcpp::Node{
       }
     }
 
+    /** \brief Callback that updates the attribute odomCurrentPose_ with the most recent odom data given by the sensors.
+     * @param scan the pointer used for the scan message received by the topi /scan.
+     * @see detectTables(const sensor_msgs::msg::LaserScan::SharedPtr)
+     */
     void updateOdomRobotPose(const nav_msgs::msg::Odometry::SharedPtr odom){
       this->odomCurrentPose_.header = odom->header;
       this->odomCurrentPose_.pose = odom->pose.pose;
-      RCLCPP_INFO(this->get_logger(), "ODOM UPDATE: %f", odomCurrentPose_.pose.position.x);
     }
 
+    /** \brief Fast but robust function which updates the current pose of the robot w.r.t the map frame by applying a transform to the pose of the robot w.r.t the odom frame. If the transform cannot be applied, an error is shown but the execution of the program is not interrupted.
+     * @see useCustomAlgorithm()
+     */
     void updateMapRobotPose(){
-      auto timeout = tf2::Duration(std::chrono::milliseconds(1500));
+      auto timeout = tf2::Duration(1500ms);
       auto poseTimestamp = rclcpp::Time(odomCurrentPose_.header.stamp);
-      RCLCPP_INFO(this->get_logger(), "@@ Current_pose_x before update: %f \n", currentPose_.pose.position.x);
+      RCLCPP_INFO(this->get_logger(), "@@ Current_pose_x before update: %f", currentPose_.pose.position.x);
       if (!tf_buffer_->canTransform("map", "odom", poseTimestamp, tf2::Duration(0))) {
         RCLCPP_WARN(this->get_logger(), "Can't transform from 'odom' to 'map' (TF non disponibile). Skipping update.");
         return;
@@ -284,6 +369,13 @@ class Robot : public rclcpp::Node{
       }
     }
 
+    /** \brief Starts a non-blocking loop where the custom algorithm is run. The policies for stopping the CUSTOM algorithm and the policies for stopping the next navigation algorithm are also set here. Also sets the central line used as reference for the loop of the CUSTOM algorithm.
+     * @see customAlgorithmLoop()
+     * @see checkRobotInCorridor(int maxRobotPosition)
+     * @see feedbackCallback(rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr goalHandle, const std::shared_ptr<const nav2_msgs::action::NavigateToPose::Feedback> feedback)
+     * @see resultCallback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::WrappedResult & result, geometry_msgs::msg::PoseStamped goalPose)
+     * @see scanEnvironment(const sensor_msgs::msg::LaserScan::SharedPtr scan)
+     */
     void useCustomAlgorithm(){
       feedbackCancelPolicy_ = [this](){return this->checkRobotInCorridor(6);};
       canceledResultPolicy_ = [this](){
@@ -293,13 +385,19 @@ class Robot : public rclcpp::Node{
         succededResultPolicy_ = [this](){target_pose_reached_ = true;};
         this->sendGoal(targetPose_);
       };
-      auto period = std::chrono::milliseconds(150);
+      auto timeInterval = 150ms;
       /* the timer is useful to get a non-blocking loop for running the algorithm
        * (= the callback updating odomPose_ is still called and currentPose_ remains accurate) */
       yCorridorCentralLine_ = currentPose_.pose.position.y;
-      customAlgorithmTimer_ = this->create_wall_timer(period, std::bind(&Robot::customAlgorithmLoop, this));
+      customAlgorithmTimer_ = this->create_wall_timer(timeInterval, std::bind(&Robot::customAlgorithmLoop, this));
     }
 
+    /** \brief The custom algorithm implemented is a simple proportional control of the error over the distance from a central line. The policies used for the termination logic are decided by the function useCustomAlgorithm().
+     * @see useCustomAlgorithm()
+     * @see updateMapRobotPose()
+     * @see feedbackCallback(rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr goalHandle, const std::shared_ptr<const nav2_msgs::action::NavigateToPose::Feedback> feedback)
+     * @see resultCallback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::WrappedResult & result, geometry_msgs::msg::PoseStamped goalPose)
+     */
     void customAlgorithmLoop(){
       if(feedbackCancelPolicy_()){
         /* CUSTOM algorithm TERMINATION logic */
@@ -325,12 +423,26 @@ class Robot : public rclcpp::Node{
       vel->linear.x = 1.0;
       vel->angular.z = proportionalSteering;
 
-      RCLCPP_INFO(this->get_logger(), "Steering: %.2f", vel->angular.z);
+      RCLCPP_INFO(this->get_logger(), "Steering: %.5f", vel->angular.z);
       velPublisher_->publish(std::move(vel));
       updateMapRobotPose();
     }
 
+    /** \brief Simple function that checks position of the robot inside the corridor relative to the map frame. Useful just to reduce the size of the definitions of the policies as lambda functions. Used as check for either entering or exiting the corridor.
+     * @param maxRobotPosition the threshold x position for which the function returns true if it is passed by the robot.
+     * @return a boolean which is true if robot is over the threshold.
+     * @see useCustomAlgorithm()
+     * @see startNavigation(geometry_msgs::msg::PoseStamped goalPose)
+     */
+    bool checkRobotInCorridor(int maxRobotPosition){
+      if(currentPose_.pose.position.x > maxRobotPosition) return true;
+      else return false;
+    }
 
+    /** \brief Callback used for the response of the navigate_to_pose action, but can be used for any action.
+     * @param goalHandle pointer to the ClientGoalHandle object for the action to use.
+     * @see sendGoal(geometry_msgs::msg::PoseStamped goalPose)
+     */
     void goalResponseCallback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr &goalHandle)
     {
       if (!goalHandle){
@@ -341,11 +453,20 @@ class Robot : public rclcpp::Node{
       }
     }
 
-    int checkRobotInCorridor(int maxRobotPosition){
-      if(currentPose_.pose.position.x > maxRobotPosition) return true;
-      else return false;
-    }
-
+    /** \brief Callback used for the feedback of the navigate_to_pose action.
+     * @details
+     * In order to improve the adaptability of the function, a policy function **feedbackCancelPolicy_()** can be defined from the
+     * outside. If the policy function to cancel the goal has been defined, this callback will check its returned state during the
+     * entire feedback phase and if the condtions of the policy function are met, this callback will cancel of the goal.
+     * This is used for canceling the navigation algorithm at the start of the corridor. The same policies are then used to stop
+     * the custom algorithm, but this callback is actually not involved in that case.
+     * @param goalHandle pointer to the ClientGoalHandle object for the action to use.
+     * @param feedback pointer of the address where the feedback given by the action is stored.
+     * @see sendGoal(geometry_msgs::msg::PoseStamped goalPose)
+     * @see resultCallback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::WrappedResult & result, geometry_msgs::msg::PoseStamped goalPose)
+     * @see startNavigation(geometry_msgs::msg::PoseStamped goalPose)eometry_msgs::msg::PoseStamped goalPose)
+     * @see useCustomAlgorithm()
+     */
     void feedbackCallback(rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr goalHandle, const std::shared_ptr<const nav2_msgs::action::NavigateToPose::Feedback> feedback)
     {
       std::stringstream ss;
@@ -372,6 +493,20 @@ class Robot : public rclcpp::Node{
       }
     }
 
+    /** \brief Callback used for the result of the navigate_to_pose action.
+     * @details
+     * In order to improve the adaptability of the function, two policies functions can be defined from the outside:
+     * -  **succededResultPolicy_()** handles what to do if the navigation is successful. Useful to define for when the robot reaches the final
+     * pose and it needs to transition to detecting the tables.
+     * -  **canceledResultPolicy_()** handles what to do if the navigation is canceled. Useful to define for when the navigation is
+     * stopped in order to use the CUSTOM aglorithm.
+     *
+     * @param goalPose the targetPose to reach, used only for logs.
+     * @see sendGoal(geometry_msgs::msg::PoseStamped goalPose)
+     * @see feedbackCallback(rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr goalHandle, const std::shared_ptr<const nav2_msgs::action::NavigateToPose::Feedback> feedback)
+     * @see startNavigation(geometry_msgs::msg::PoseStamped goalPose)eometry_msgs::msg::PoseStamped goalPose)
+     * @see useCustomAlgorithm()
+     */
     void resultCallback(const rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::WrappedResult & result, geometry_msgs::msg::PoseStamped goalPose)
     {
       std::stringstream ss;
@@ -409,6 +544,17 @@ class Robot : public rclcpp::Node{
       }
     }
 
+    /** \brief Function for detecting the tables.
+     * @param scan the input Lidar message.
+     * @details The algorithm identifies tables by checking if the range difference
+     * between consecutive measurements of the lidar is below a threshold (0.20m).
+     * Valid sequences of ranges must meet two criteria:
+     * 1. **Angular Size:** Number of ranges must be between 4 and 20.
+     * 2. **Physical Diameter:** Estimated width must be between 0.05m and 0.40m.
+     * Poses are calculated by converting the cluster's average range and middle angle
+     * from polar to Cartesian coordinates.
+     * @see scanEnvironment(const sensor_msgs::msg::LaserScan::SharedPtr scan)
+     */
     void detectTables(const sensor_msgs::msg::LaserScan::SharedPtr scan){
       geometry_msgs::msg::PoseArray current_tables_poses;
       current_tables_poses.header.stamp = this->now();
@@ -424,7 +570,7 @@ class Robot : public rclcpp::Node{
       double minTableDiameter = 0.05;
       double maxTableDiameter = 0.40;
       double currentSequenceRangesSum = 0;
-      int currentClusterStart = -1;
+      int currentSequenceStart = -1;
 
       for(long unsigned i=0; i < scannedAnglesDistance->size(); i++){
         if(currentSequenceDistance == 0){
@@ -440,7 +586,7 @@ class Robot : public rclcpp::Node{
               double estimatedWidth = tableAvgRanges * currentSequenceNumRanges * scan->angle_increment;
 
               if(estimatedWidth >= minTableDiameter && estimatedWidth <= maxTableDiameter){
-                double tableMiddleNumRanges = currentClusterStart + currentSequenceNumRanges / 2.0;
+                double tableMiddleNumRanges = currentSequenceStart + currentSequenceNumRanges / 2.0;
                 double tableMiddleAngle = scan->angle_min + tableMiddleNumRanges * scan->angle_increment;
 
                 geometry_msgs::msg::Pose tablePose;
@@ -455,7 +601,7 @@ class Robot : public rclcpp::Node{
             currentSequenceNumRanges = 1;
             // pose variables init
             currentSequenceRangesSum = scannedAnglesDistance->at(i);
-            currentClusterStart = i;
+            currentSequenceStart = i;
           }else{
             currentSequenceDistance = scannedAnglesDistance->at(i);
             currentSequenceNumRanges++;
