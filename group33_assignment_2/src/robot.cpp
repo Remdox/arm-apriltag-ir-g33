@@ -1,0 +1,281 @@
+#include "rclcpp/rclcpp.hpp"
+#include "group33_assignment_2_interfaces/srv/pose_service.hpp"
+#include <moveit/move_group_interface/move_group_interface.hpp>
+#include <moveit/planning_scene_interface/planning_scene_interface.hpp>
+
+#include <geometry_msgs/msg/pose_array.hpp>
+#include <geometry_msgs/msg/pose.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+
+#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.h>
+#include <tf2/exceptions.h>
+
+#include <memory>
+#include <chrono>
+#include <stdlib.h>
+#include <sstream>
+#include <cmath>
+#include <thread>
+
+#define _USE_MATH_DEFINES
+
+using namespace std::chrono_literals;
+
+class Robot : public rclcpp::Node
+{
+    public:
+
+        /** \brief Constructor that handles navigation of the robot and detection of the tables.
+        * @details The constructor:
+        * - Subscribes the robot to the /scan topic and updates its data as the lidar scans the scanEnvironment;
+        * - Has a robust communication with the camera, where it waits for receiving the poses of the apriltags;
+        * - Computes the destination and sends the goal to the nav2 navigation node;
+        * - Cancels the nav2 navigation goal and starts its own custom navigation algorithm at the start of the corridor, than
+        * it stops again at the end of the corridor and resumes the nav2 navigation to the destination;
+        * - When the destination is reached, starts the detection of the tables and publishes the result to /tables w.r.t the odom frame.
+        */
+        Robot(const rclcpp::NodeOptions & options) : Node("robot", options)
+        {
+            tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+            tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+
+            /* Service of communication with camera */
+            cameraService_ = this->create_client<group33_assignment_2_interfaces::srv::PoseService>("goal_detection");
+            auto request = std::make_shared<group33_assignment_2_interfaces::srv::PoseService::Request>();
+            int requestSuccessCode = -1;
+            do{
+                requestSuccessCode = this->makeServiceRequest<group33_assignment_2_interfaces::srv::PoseService>(cameraService_, request, cameraResponse_, "camera");
+
+                if (requestSuccessCode != 0) {
+                    RCLCPP_ERROR(this->get_logger(), "Error in communicating with camera. Shutting down...");
+                    rclcpp::shutdown();
+                };
+
+                if (cameraResponse_->provided_poses.poses.empty()) {
+                    RCLCPP_INFO(this->get_logger(), "AprilTags not ready yet. Retrying...");
+                    rclcpp::sleep_for(500ms);
+                }
+            }while((cameraResponse_->provided_poses.poses.empty()) && rclcpp::ok());
+        }
+
+        void execute_task() {
+            // Transforms apriltag poses w.r.t. 'base_link' reference frame
+            computePoses();
+            // Collision objects addition
+            addCollisionObjects();
+            rclcpp::sleep_for(2s);
+
+            // Planning group definition
+            moveit::planning_interface::MoveGroupInterface move_group(shared_from_this(), "ir_arm");
+            moveit::planning_interface::MoveGroupInterface gripper_group(shared_from_this(), "ir_gripper");
+      
+            // Set velocity and planning time
+            move_group.setMaxVelocityScalingFactor(0.5);
+            move_group.setMaxAccelerationScalingFactor(0.5);
+            move_group.setPlanningTime(5.0);
+            move_group.setPoseReferenceFrame("base_link");
+
+            // Open the gripper
+            gripper_group.setJointValueTarget({0.0});
+            moveit::planning_interface::MoveGroupInterface::Plan gripper_plan;
+            bool gripper_success = (gripper_group.plan(gripper_plan) == moveit::core::MoveItErrorCode::SUCCESS);
+            if (gripper_success) {
+                RCLCPP_INFO(this->get_logger(), "Gripper opening...");
+                gripper_group.execute(gripper_plan);
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "The pose cannot be reached");
+            }
+            
+            // Set target pose
+            geometry_msgs::msg::Pose target_pose;
+            target_pose.position.x = apriltag1.position.x;
+            target_pose.position.y = apriltag1.position.y;
+            target_pose.position.z = apriltag1.position.z + 0.4;
+            target_pose.orientation.w = 1.0;
+            move_group.setPoseTarget(target_pose);
+        
+            // Check if the plan succeeds and execute
+            moveit::planning_interface::MoveGroupInterface::Plan arm_plan;
+            bool success = (move_group.plan(arm_plan) == moveit::core::MoveItErrorCode::SUCCESS);
+            if (success) {
+                move_group.execute(arm_plan);
+                RCLCPP_INFO(this->get_logger(), "Reached pose: (%.2f, %.2f, %.2f)", target_pose.position.x, target_pose.position.y, target_pose.position.z);
+            } else{
+                RCLCPP_INFO(this->get_logger(), "The pose cannot be reached");
+            }
+
+            // Define the path through waypoints
+            
+
+
+
+            // Constraint definition
+            moveit_msgs::msg::OrientationConstraint ocm;
+            ocm.link_name = "tool0";
+            ocm.header.frame_id = "base_link";
+            ocm.orientation.w = 1.0;
+            ocm.absolute_x_axis_tolerance = 0.1;
+            ocm.absolute_y_axis_tolerance = 0.1;
+            ocm.absolute_z_axis_tolerance = 0.1;
+            ocm.weight = 1.0;
+
+            // Set path constraint on the group
+            moveit_msgs::msg::Constraints constraints;
+            constraints.orientation_constraints.push_back(ocm);
+            //move_group.setPathConstraints(constraints);
+            move_group.clearPathConstraints();
+        }
+
+    private:
+        // camera service
+        rclcpp::Client<group33_assignment_2_interfaces::srv::PoseService>::SharedPtr cameraService_;
+        std::shared_ptr<group33_assignment_2_interfaces::srv::PoseService::Response> cameraResponse_;
+        geometry_msgs::msg::Pose apriltag1;
+        geometry_msgs::msg::Pose apriltag2;
+
+        // transforms
+        std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+        std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+
+        moveit::planning_interface::PlanningSceneInterface planning_scene_interface_;
+
+        /** \brief Generic function for making a request to a service, used in our case for
+        * cameraService_ and  localizationLifecycleService_
+        * @param client the client object interacting with the service
+        * @param request the request object to use for the service
+        * @param response the response address where the service will store the result of the call
+        * @param serviceName the name of the service used for the logs
+        * @param msTimeout the timeout given for receiving a response from the service. To not have timeout, it can be set to 0 or even not specified at all. In this case. its overloaded alternative is called.
+        * @return An integer representing the success code for the service call.
+        * - SUCCESS: 0
+        * - INTERRUPTED: 1
+        * - FAILED: 2
+        * - TIMEOUT: 3
+        * @see makeServiceRequest(typename rclcpp::Client<T>::SharedPtr, typename T::Request::SharedPtr, typename T::Response::SharedPtr&, std::string, std::chrono::milliseconds)
+        */
+        template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
+                                                typename T::Request::SharedPtr         request,
+                                                typename T::Response::SharedPtr       &response,
+                                                std::string                            serviceName,
+                                                std::chrono::milliseconds              msTimeout)
+        {
+            RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Waiting for service %s...", serviceName.c_str());
+            while(!client->wait_for_service(1s)){
+                if(!rclcpp::ok()){
+                    RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Interrupted while waiting for service. Exiting.");
+                    return 1;
+                }
+                RCLCPP_INFO(rclcpp::get_logger("rclpp"), "Service not available, waiting again...");
+            }
+
+            RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Sending request to service %s", serviceName.c_str());
+            auto future = client-> async_send_request(request);
+            rclcpp::FutureReturnCode futureStatus;
+            if(msTimeout == 0ms)
+                futureStatus = rclcpp::spin_until_future_complete(this->get_node_base_interface(), future);
+            else futureStatus = rclcpp::spin_until_future_complete(this->get_node_base_interface(), future, msTimeout);
+            if(futureStatus == rclcpp::FutureReturnCode::SUCCESS)
+                RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Received response");
+            else if(futureStatus == rclcpp::FutureReturnCode::TIMEOUT){
+                RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Service call to %s timed out", serviceName.c_str());
+                return 3;
+            }else{
+                RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "Failed to call %s service", serviceName.c_str());
+                client->remove_pending_request(future);
+                return 2;
+            }
+            response = future.get();
+            return 0;
+        }
+
+        /** \brief Generic function for making a request to a service, used in our case for
+        * camerService_ and  localizationLifecycleService_. This version doesn't have timeout
+        * @param client the client object interacting with the service
+        * @param request the request object to use for the service
+        * @param response the response address where the service will store the result of the call
+        * @param serviceName the name of the service used for the logs
+        * @return An integer representing the success code for the service call.
+        * - SUCCESS: 0
+        * - INTERRUPTED: 1
+        * - FAILED: 2
+        * - TIMEOUT: 3
+        * @see makeServiceRequest(typename rclcpp::Client<T>::SharedPtr, typename T::Request::SharedPtr, typename T::Response::SharedPtr&, std::string, std::chrono::milliseconds)
+        */
+        template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
+                                                typename T::Request::SharedPtr         request,
+                                                typename T::Response::SharedPtr       &response,
+                                                std::string                            serviceName)
+        {
+            return makeServiceRequest<T>(client, request, response, serviceName, std::chrono::milliseconds(0));
+        }
+
+        void computePoses(){
+            std::string source_frame = cameraResponse_->provided_poses.header.frame_id;
+            std::string target_frame = "base_link";
+
+            try {
+                geometry_msgs::msg::TransformStamped transform =  tf_buffer_->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
+
+                tf2::doTransform(cameraResponse_->provided_poses.poses[0], apriltag1, transform);
+                tf2::doTransform(cameraResponse_->provided_poses.poses[1], apriltag2, transform);
+            } catch (tf2::TransformException &ex) {
+                RCLCPP_WARN(this->get_logger(), "No transformation found relative to base_link: %s", ex.what());
+            }
+        }
+
+        void addCollisionObjects() {
+            auto create_collision_object = [this](std::string id, geometry_msgs::msg::Pose apriltag)-> moveit_msgs::msg::CollisionObject
+            {
+                // Collision object definition
+                moveit_msgs::msg::CollisionObject collision_object;
+                collision_object.header.frame_id = "base_link";
+                collision_object.id = id;
+
+                // Shape definition
+                shape_msgs::msg::SolidPrimitive primitive;
+                primitive.type = primitive.BOX;
+                primitive.dimensions.resize(3);
+                primitive.dimensions[primitive.BOX_X] = 0.913 * 0.4;  // Larghezza tavolo
+                primitive.dimensions[primitive.BOX_Y] = 0.913 * 0.4;  // Profondità tavolo
+                primitive.dimensions[primitive.BOX_Z] = (0.04+0.74+0.04) * 0.4;  // Spessore (10 cm)
+
+                // Pose definition
+                geometry_msgs::msg::Pose box_pose;
+                box_pose.orientation.w = 1.0;
+                box_pose.position.x = apriltag.position.x;
+                box_pose.position.y = apriltag.position.y;
+                box_pose.position.z = (apriltag.position.z - 0.1) - (((0.04+0.74+0.04) * 0.4) / 2); 
+
+                // Add shape and pose to collision_object and define operation
+                collision_object.primitives.push_back(primitive);
+                collision_object.primitive_poses.push_back(box_pose);
+                collision_object.operation = collision_object.ADD;
+                return collision_object;
+            };
+
+            // Add vector of collision objects
+            std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
+            collision_objects.push_back(create_collision_object("table1", apriltag1));
+            collision_objects.push_back(create_collision_object("table2", apriltag2));
+
+            // Apply collision objects to planning scene
+            RCLCPP_INFO(this->get_logger(), "Planning scene updated...");
+            planning_scene_interface_.addCollisionObjects(collision_objects);
+        }
+};
+
+int main(int argc, char **argv)
+{
+  rclcpp::init(argc, argv);
+  rclcpp::NodeOptions node_options;
+  node_options.automatically_declare_parameters_from_overrides(true);
+  
+  auto node = std::make_shared<Robot>(node_options);
+
+  std::thread([&node]() { rclcpp::spin(node); }).detach(); 
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+
+  node->execute_task();
+  rclcpp::shutdown();
+}

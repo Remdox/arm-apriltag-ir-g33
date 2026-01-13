@@ -9,24 +9,30 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake REQUIRED)
 find_package(ament_lint_auto REQUIRED)
-find_package(group33_assignment_1_interfaces REQUIRED)
-find_package(sensor_msgs REQUIRED)
+find_package(group33_assignment_2_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
-find_package(nav_msgs REQUIRED)
-find_package(nav2_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(rclcpp_components REQUIRED)
-find_package(rclcpp_action REQUIRED)
+find_package(moveit_ros_planning_interface REQUIRED)
+find_package(moveit_msgs REQUIRED)
 
 add_executable(camera src/camera.cpp)
 ament_target_dependencies(camera
   rclcpp
-  rclcpp_action
+  group33_assignment_2_interfaces
+  geometry_msgs tf2_geometry_msgs)
+
+add_executable(robot src/robot.cpp)
+ament_target_dependencies(robot
+  rclcpp
+  moveit_ros_planning_interface
+  moveit_msgs
+  group33_assignment_2_interfaces
   geometry_msgs tf2_geometry_msgs)
 
 install(TARGETS
   camera
+  robot
   DESTINATION lib/${PROJECT_NAME}
 )
 
