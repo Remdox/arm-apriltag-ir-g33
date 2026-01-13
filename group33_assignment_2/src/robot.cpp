@@ -105,9 +105,51 @@ class Robot : public rclcpp::Node
                 RCLCPP_INFO(this->get_logger(), "The pose cannot be reached");
             }
 
-            // Define the path through waypoints
-            
+            // Motion of the components of the arm
+            auto joint_values = move_group.getCurrentJointValues();
+            joint_values[3] = -1.57;
+            move_group.setJointValueTarget(joint_values);
+            move_group.move();
+            joint_values = move_group.getCurrentJointValues();
+            joint_values[4] = -1.57; 
+            move_group.setJointValueTarget(joint_values);
+            move_group.move();
+            joint_values = move_group.getCurrentJointValues();
+            joint_values[3] = -0.785; 
+            move_group.setJointValueTarget(joint_values);
+            move_group.move();
+            joint_values = move_group.getCurrentJointValues();
+            // TODO da allineare con il cubo
+            joint_values[5] += 0.785;
+            move_group.setJointValueTarget(joint_values);
+            move_group.move();
 
+            // Define the path through waypoints
+            geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
+            std::vector<geometry_msgs::msg::Pose> waypoints;
+            geometry_msgs::msg::Pose pose_1 = current_pose;
+            pose_1.position.z = apriltag1.position.z + 0.145;
+            waypoints.push_back(pose_1);
+            // Compute path
+            const double step = 0.01; // cartesian path interpolation of 1 cm
+            moveit_msgs::msg::RobotTrajectory trajectory;
+            double fraction = move_group.computeCartesianPath(waypoints, step, trajectory);
+            // Execute motion
+            if(fraction > 0.9){
+                move_group.execute(trajectory);
+                RCLCPP_INFO(this->get_logger(), "SIIIIIII");
+            }
+
+            // Closure of the gripper
+            gripper_group.setJointValueTarget({0.8});
+            moveit::planning_interface::MoveGroupInterface::Plan gripper_closure;
+            gripper_success = (gripper_group.plan(gripper_closure) == moveit::core::MoveItErrorCode::SUCCESS);
+            if (gripper_success) {
+                RCLCPP_INFO(this->get_logger(), "Gripper opening...");
+                gripper_group.execute(gripper_closure);
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "The pose cannot be reached");
+            }
 
 
             // Constraint definition
