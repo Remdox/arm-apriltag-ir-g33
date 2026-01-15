@@ -1,5 +1,6 @@
 #include "rclcpp/rclcpp.hpp"
 #include "group33_assignment_2_interfaces/srv/pose_service.hpp"
+#include "group33_assignment_2_interfaces/srv/color_service.hpp"
 #include <moveit/move_group_interface/move_group_interface.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
 
@@ -42,6 +43,7 @@ class Robot : public rclcpp::Node
 
             /* Service of communication with camera */
             cameraService_ = this->create_client<group33_assignment_2_interfaces::srv::PoseService>("goal_detection");
+            colorService_ = this->create_client<group33_assignment_2_interfaces::srv::ColorService>("color");
             auto request = std::make_shared<group33_assignment_2_interfaces::srv::PoseService::Request>();
             int requestSuccessCode = -1;
             do{
@@ -90,7 +92,7 @@ class Robot : public rclcpp::Node
             // Set target pose
             geometry_msgs::msg::Pose target_pose;
             target_pose.position.x = apriltag1.position.x;
-            target_pose.position.y = apriltag1.position.y;
+            target_pose.position.y = apriltag1.position.y + 0.012;
             target_pose.position.z = apriltag1.position.z + 0.4;
             target_pose.orientation.w = 1.0;
             move_group.setPoseTarget(target_pose);
@@ -119,8 +121,7 @@ class Robot : public rclcpp::Node
             move_group.setJointValueTarget(joint_values);
             move_group.move();
             joint_values = move_group.getCurrentJointValues();
-            // TODO da allineare con il cubo
-            joint_values[5] += 0.785;
+            joint_values[5] += 1.1686;
             move_group.setJointValueTarget(joint_values);
             move_group.move();
 
@@ -128,7 +129,7 @@ class Robot : public rclcpp::Node
             geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
             std::vector<geometry_msgs::msg::Pose> waypoints;
             geometry_msgs::msg::Pose pose_1 = current_pose;
-            pose_1.position.z = apriltag1.position.z + 0.145;
+            pose_1.position.z = apriltag1.position.z + 0.135;
             waypoints.push_back(pose_1);
             // Compute path
             const double step = 0.01; // cartesian path interpolation of 1 cm
@@ -141,14 +142,23 @@ class Robot : public rclcpp::Node
             }
 
             // Closure of the gripper
-            gripper_group.setJointValueTarget({0.8});
-            moveit::planning_interface::MoveGroupInterface::Plan gripper_closure;
-            gripper_success = (gripper_group.plan(gripper_closure) == moveit::core::MoveItErrorCode::SUCCESS);
-            if (gripper_success) {
-                RCLCPP_INFO(this->get_logger(), "Gripper opening...");
-                gripper_group.execute(gripper_closure);
+            const moveit::core::JointModelGroup* jmg_gripper = gripper_group.getCurrentState()->getJointModelGroup("ir_gripper");
+            moveit::core::RobotState start_state_gripper(*gripper_group.getCurrentState());
+            std::vector<double> gripper_values;
+            start_state_gripper.copyJointGroupPositions(jmg_gripper, gripper_values); 
+            for (size_t i = 0; i < gripper_values.size(); ++i) {
+                gripper_values[i] = 0.01;
+            }
+            start_state_gripper.setJointGroupPositions(jmg_gripper, gripper_values);
+            start_state_gripper.update();
+            gripper_group.setStartState(start_state_gripper);
+            std::vector<double> target_values(gripper_values.size(), 0.5);
+            gripper_group.setJointValueTarget(target_values);
+            moveit::planning_interface::MoveGroupInterface::Plan plan;
+            if (gripper_group.plan(plan) == moveit::core::MoveItErrorCode::SUCCESS) {
+                gripper_group.execute(plan);
             } else {
-                RCLCPP_ERROR(this->get_logger(), "The pose cannot be reached");
+                RCLCPP_ERROR(this->get_logger(), "Error in closing the gripper...");
             }
 
 
@@ -167,11 +177,18 @@ class Robot : public rclcpp::Node
             constraints.orientation_constraints.push_back(ocm);
             //move_group.setPathConstraints(constraints);
             move_group.clearPathConstraints();
+
+            auto color_request = std::make_shared<group33_assignment_2_interfaces::srv::ColorService::Request>();
+            color_request->finished = true;
+            RCLCPP_INFO(this->get_logger(), "Sending final signal to Camera...");
+            std::shared_ptr<group33_assignment_2_interfaces::srv::ColorService::Response> color_res;
+            this->makeServiceRequest<group33_assignment_2_interfaces::srv::ColorService>(colorService_, color_request, color_res, "report");
         }
 
     private:
         // camera service
         rclcpp::Client<group33_assignment_2_interfaces::srv::PoseService>::SharedPtr cameraService_;
+        rclcpp::Client<group33_assignment_2_interfaces::srv::ColorService>::SharedPtr colorService_;
         std::shared_ptr<group33_assignment_2_interfaces::srv::PoseService::Response> cameraResponse_;
         geometry_msgs::msg::Pose apriltag1;
         geometry_msgs::msg::Pose apriltag2;

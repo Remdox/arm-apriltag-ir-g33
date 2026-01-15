@@ -15,10 +15,20 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED)
+find_package(image_geometry REQUIRED)
 
 add_executable(camera src/camera.cpp)
+target_link_libraries(camera
+  ${OpenCV_LIBRARIES}
+)
 ament_target_dependencies(camera
   rclcpp
+  sensor_msgs
+  cv_bridge
+  image_geometry
   group33_assignment_2_interfaces
   geometry_msgs tf2_geometry_msgs)
 
