@@ -64,6 +64,9 @@ class Robot : public rclcpp::Node
         void execute_task() {
             // Transforms apriltag poses w.r.t. 'base_link' reference frame
             computePoses();
+
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Apriltag 1 position received: x=%f, y=%f, z=%f\n\n",
+               apriltag1.position.x, apriltag1.position.y, apriltag1.position.z);
             // Collision objects addition
             addCollisionObjects();
             rclcpp::sleep_for(2s);
@@ -79,14 +82,15 @@ class Robot : public rclcpp::Node
             move_group.setPoseReferenceFrame("base_link");
 
             // Open the gripper
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning to OPEN the gripper...\n\n");
             gripper_group.setJointValueTarget({0.0});
             moveit::planning_interface::MoveGroupInterface::Plan gripper_plan;
             bool gripper_success = (gripper_group.plan(gripper_plan) == moveit::core::MoveItErrorCode::SUCCESS);
             if (gripper_success) {
-                RCLCPP_INFO(this->get_logger(), "Gripper opening...");
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing gripper OPENING...\n\n");
                 gripper_group.execute(gripper_plan);
             } else {
-                RCLCPP_ERROR(this->get_logger(), "The pose cannot be reached");
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ FAILED to plan gripper opening!\n\n");
             }
             
             // Set target pose
@@ -97,87 +101,83 @@ class Robot : public rclcpp::Node
             target_pose.orientation.w = 1.0;
             move_group.setPoseTarget(target_pose);
         
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning movement to APPROACH POSE: x=%2f, y=%2f, z=%2f\n\n",
+               target_pose.position.x, target_pose.position.y, target_pose.position.z);
             // Check if the plan succeeds and execute
             moveit::planning_interface::MoveGroupInterface::Plan arm_plan;
             bool success = (move_group.plan(arm_plan) == moveit::core::MoveItErrorCode::SUCCESS);
             if (success) {
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing approach movement...\n\n");
                 move_group.execute(arm_plan);
                 RCLCPP_INFO(this->get_logger(), "Reached pose: (%.2f, %.2f, %.2f)", target_pose.position.x, target_pose.position.y, target_pose.position.z);
             } else{
-                RCLCPP_INFO(this->get_logger(), "The pose cannot be reached");
+                RCLCPP_ERROR(this->get_logger(), "The pose cannot be reached");
             }
 
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Starting sequential joint motions...\n\n");
+
             // Motion of the components of the arm
-            auto joint_values = move_group.getCurrentJointValues();
-            joint_values[3] = -1.57;
-            move_group.setJointValueTarget(joint_values);
-            move_group.move();
-            joint_values = move_group.getCurrentJointValues();
-            joint_values[4] = -1.57; 
-            move_group.setJointValueTarget(joint_values);
-            move_group.move();
-            joint_values = move_group.getCurrentJointValues();
-            joint_values[3] = -0.785; 
-            move_group.setJointValueTarget(joint_values);
-            move_group.move();
+            std::vector<double> joint_values;
+
+            execute_joint_move(move_group, 3, -1.57, "Wrist 1");
+            execute_joint_move(move_group, 4, -1.57, "Wrist 2");
+            execute_joint_move(move_group, 3, -0.785, "Wrist 1");
+
             joint_values = move_group.getCurrentJointValues();
             joint_values[5] += 1.1686;
             move_group.setJointValueTarget(joint_values);
+            RCLCPP_INFO(this->get_logger(), "\n\n @@ Moving Wrist 3 (rotation)... \n\n");
             move_group.move();
 
-            // Define the path through waypoints
-            geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
+            // Cartesian path defined through waypoints (Pick)
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to PICK position...\n\n");
             std::vector<geometry_msgs::msg::Pose> waypoints;
+            geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
+
             geometry_msgs::msg::Pose pose_1 = current_pose;
             pose_1.position.z = apriltag1.position.z + 0.135;
             waypoints.push_back(pose_1);
+
             // Compute path
             const double step = 0.01; // cartesian path interpolation of 1 cm
             moveit_msgs::msg::RobotTrajectory trajectory;
             double fraction = move_group.computeCartesianPath(waypoints, step, trajectory);
+
             // Execute motion
             if(fraction > 0.9){
                 move_group.execute(trajectory);
-                RCLCPP_INFO(this->get_logger(), "SIIIIIII");
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing Cartesian Path (fraction: %.2f) - SIIIIIII\n\n", fraction);
+            } else{
+                RCLCPP_WARN(this->get_logger(), "\n\n@@ Cartesian Path FAILED (only %.2f%% achieved)\n\n", fraction * 100.0);
             }
 
             // Closure of the gripper
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning to CLOSE the gripper...\n\n");
             const moveit::core::JointModelGroup* jmg_gripper = gripper_group.getCurrentState()->getJointModelGroup("ir_gripper");
             moveit::core::RobotState start_state_gripper(*gripper_group.getCurrentState());
             std::vector<double> gripper_values;
             start_state_gripper.copyJointGroupPositions(jmg_gripper, gripper_values); 
+
             for (size_t i = 0; i < gripper_values.size(); ++i) {
                 gripper_values[i] = 0.01;
             }
             start_state_gripper.setJointGroupPositions(jmg_gripper, gripper_values);
             start_state_gripper.update();
             gripper_group.setStartState(start_state_gripper);
+
             std::vector<double> target_values(gripper_values.size(), 0.5);
             gripper_group.setJointValueTarget(target_values);
-            moveit::planning_interface::MoveGroupInterface::Plan plan;
-            if (gripper_group.plan(plan) == moveit::core::MoveItErrorCode::SUCCESS) {
-                gripper_group.execute(plan);
+
+            moveit::planning_interface::MoveGroupInterface::Plan close_gripper_plan;
+            if (gripper_group.plan(close_gripper_plan) == moveit::core::MoveItErrorCode::SUCCESS) {
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing gripper CLOSURE...\n\n");
+                gripper_group.execute(close_gripper_plan);
             } else {
-                RCLCPP_ERROR(this->get_logger(), "Error in closing the gripper...");
+                RCLCPP_WARN(this->get_logger(), "\n\n@@ Error in closing the gripper...\n\n");
             }
 
-
-            // Constraint definition
-            moveit_msgs::msg::OrientationConstraint ocm;
-            ocm.link_name = "tool0";
-            ocm.header.frame_id = "base_link";
-            ocm.orientation.w = 1.0;
-            ocm.absolute_x_axis_tolerance = 0.1;
-            ocm.absolute_y_axis_tolerance = 0.1;
-            ocm.absolute_z_axis_tolerance = 0.1;
-            ocm.weight = 1.0;
-
-            // Set path constraint on the group
-            moveit_msgs::msg::Constraints constraints;
-            constraints.orientation_constraints.push_back(ocm);
-            //move_group.setPathConstraints(constraints);
-            move_group.clearPathConstraints();
-
+            // asking camera service to detect the cubes' color
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Sending final signal to Camera service...\n\n");
             auto color_request = std::make_shared<group33_assignment_2_interfaces::srv::ColorService::Request>();
             color_request->finished = true;
             RCLCPP_INFO(this->get_logger(), "Sending final signal to Camera...");
@@ -321,6 +321,32 @@ class Robot : public rclcpp::Node
             // Apply collision objects to planning scene
             RCLCPP_INFO(this->get_logger(), "Planning scene updated...");
             planning_scene_interface_.addCollisionObjects(collision_objects);
+        }
+
+        bool execute_joint_move(moveit::planning_interface::MoveGroupInterface& move_group, int joint_index,
+                                double target_value, std::string joint_name){
+
+            auto joint_values = move_group.getCurrentJointValues();
+            if (joint_index < 0 || static_cast<size_t>(joint_index) >= joint_values.size()){
+                RCLCPP_ERROR(this->get_logger(), "\n\n@@ Index %d out of bounds for joints!\n\n", joint_index);
+                return false;
+            }
+            joint_values[joint_index] = target_value;
+            move_group.setJointValueTarget(joint_values);
+
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning Motion for: %s to value %.2f\n\n", joint_name.c_str(), target_value);
+
+            moveit::planning_interface::MoveGroupInterface::Plan jointPlan;
+            bool success = (move_group.plan(jointPlan) == moveit::core::MoveItErrorCode::SUCCESS);
+
+            if(success){
+                RCLCPP_INFO(this->get_logger(), "\n\n@@ Joint %s motion SUCCESS\n\n", joint_name.c_str());
+                move_group.execute(jointPlan);
+                return true;
+            } else{
+                RCLCPP_ERROR(this->get_logger(), "\n\n@@ Joint %s motion FAILED \n\n", joint_name.c_str());
+                return false;
+            }
         }
 };
 
