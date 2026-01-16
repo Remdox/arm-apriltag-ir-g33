@@ -135,7 +135,7 @@ class Robot : public rclcpp::Node
             geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
 
             geometry_msgs::msg::Pose pose_1 = current_pose;
-            pose_1.position.z = apriltag1.position.z + 0.135;
+            pose_1.position.z = apriltag1.position.z + 0.105;
             waypoints.push_back(pose_1);
 
             // Compute path
@@ -158,16 +158,36 @@ class Robot : public rclcpp::Node
             // planning_scene_interface_.removeCollisionObjects(object_ids);
 
             rclcpp::sleep_for(std::chrono::milliseconds(100));
-            gripper_group.setStartStateToCurrentState();
-            gripper_group.setJointValueTarget({0.8});
-            gripper_group.setGoalJointTolerance(0.01);
+            gripper_group.clearPoseTargets();
+            moveit::core::RobotStatePtr current_state = gripper_group.getCurrentState();
+            auto joint_names = gripper_group.getJointNames();
+            joint_values.clear();
+            current_state->copyJointGroupPositions("ir_gripper", joint_values);
+            bool needs_fix = false;
+            for (size_t i = 0; i < joint_values.size(); ++i) {
+                if (joint_values[i] < 0.0 || joint_values[i] > 0.8) {
+                    joint_values[i] = 0.01; 
+                    needs_fix = true;
+                }
+            }
 
-            auto move_result = gripper_group.move();
-
-            if (move_result == moveit::core::MoveItErrorCode::SUCCESS) {
-                RCLCPP_INFO(this->get_logger(), "@@ Gripper CHIUSO con successo!");
+            if (needs_fix) {
+                current_state->setJointGroupPositions("ir_gripper", joint_values);
+                current_state->update();
+                gripper_group.setStartState(*current_state);
             } else {
-                RCLCPP_ERROR(this->get_logger(), "@@ Errore critico nel gripper: %d", move_result.val);
+                gripper_group.setStartStateToCurrentState();
+            }
+            gripper_group.setJointValueTarget({0.1});
+            gripper_group.setGoalJointTolerance(0.1);
+
+            moveit::planning_interface::MoveGroupInterface::Plan closure_plan;
+            auto move_result = gripper_group.plan(closure_plan);
+            if (move_result == moveit::core::MoveItErrorCode::SUCCESS) {
+                gripper_group.execute(closure_plan);
+                RCLCPP_INFO(this->get_logger(), "@@ Gripper CLOSED with success!");
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "@@ Critic error on the gripper: %d", move_result.val);
             }
 
             // create_attached_collision_box
@@ -183,11 +203,14 @@ class Robot : public rclcpp::Node
             attached_cube.object.primitives.push_back(primitive);
             attached_cube.object.primitive_poses.push_back(apriltag1);
             attached_cube.object.operation = attached_cube.object.ADD;
+            attached_cube.touch_links = {"tool0", "robotiq_85_base_link", 
+                "robotiq_85_left_inner_knuckle_link", "robotiq_85_left_knuckle_link", 
+                "robotiq_85_right_inner_knuckle_link", "robotiq_85_right_knuckle_link"};
 
             planning_scene_interface_.applyAttachedCollisionObject(attached_cube);
             rclcpp::sleep_for(std::chrono::milliseconds(200));
 
-            move_group.attachObject("cube1");
+            // move_group.attachObject("cube1");
 
             // checkObjectAttached(std::string name)
             std::map<std::string, moveit_msgs::msg::AttachedCollisionObject> attached_objects;
@@ -197,6 +220,24 @@ class Robot : public rclcpp::Node
                 RCLCPP_INFO(this->get_logger(), "@@ Confirming cube is attached to the robot");
             } else {
                 RCLCPP_ERROR(this->get_logger(), "@@ Cube is not attached to the robot!! :()");
+            }
+
+            planning_scene_interface_.removeCollisionObjects({"table1", "table2"});
+            rclcpp::sleep_for(2s);
+            RCLCPP_INFO(this->get_logger(), "@@ Planning vertical lift...");
+            move_group.setStartStateToCurrentState();
+
+            current_pose = move_group.getCurrentPose().pose;
+            geometry_msgs::msg::Pose lift_pose = current_pose;
+            lift_pose.position.z += 0.10;
+            move_group.setPoseTarget(lift_pose);
+            move_group.setPlanningTime(5.0);
+
+            moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
+            success = (move_group.plan(lift_plan) == moveit::core::MoveItErrorCode::SUCCESS);
+            if (success) {
+                move_group.execute(lift_plan);
+                RCLCPP_INFO(this->get_logger(), "@@ Starting vertical lift");
             }
 
             // drop first cube to the second table
