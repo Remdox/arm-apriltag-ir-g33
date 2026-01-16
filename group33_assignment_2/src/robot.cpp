@@ -119,9 +119,9 @@ class Robot : public rclcpp::Node
             // Motion of the components of the arm
             std::vector<double> joint_values;
 
-            execute_joint_move(move_group, 3, -1.57, "Wrist 1");
-            execute_joint_move(move_group, 4, -1.57, "Wrist 2");
-            execute_joint_move(move_group, 3, -0.785, "Wrist 1");
+            executeJointMove(move_group, 3, -1.57, "Wrist 1");
+            executeJointMove(move_group, 4, -1.57, "Wrist 2");
+            executeJointMove(move_group, 3, -0.785, "Wrist 1");
 
             joint_values = move_group.getCurrentJointValues();
             joint_values[5] += 1.1686;
@@ -153,28 +153,59 @@ class Robot : public rclcpp::Node
 
             // Closure of the gripper
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning to CLOSE the gripper...\n\n");
-            const moveit::core::JointModelGroup* jmg_gripper = gripper_group.getCurrentState()->getJointModelGroup("ir_gripper");
-            moveit::core::RobotState start_state_gripper(*gripper_group.getCurrentState());
-            std::vector<double> gripper_values;
-            start_state_gripper.copyJointGroupPositions(jmg_gripper, gripper_values); 
 
-            for (size_t i = 0; i < gripper_values.size(); ++i) {
-                gripper_values[i] = 0.01;
-            }
-            start_state_gripper.setJointGroupPositions(jmg_gripper, gripper_values);
-            start_state_gripper.update();
-            gripper_group.setStartState(start_state_gripper);
+            // std::vector<std::string> object_ids = {"cube1"};
+            // planning_scene_interface_.removeCollisionObjects(object_ids);
 
-            std::vector<double> target_values(gripper_values.size(), 0.5);
-            gripper_group.setJointValueTarget(target_values);
+            rclcpp::sleep_for(std::chrono::milliseconds(100));
+            gripper_group.setStartStateToCurrentState();
+            gripper_group.setJointValueTarget({0.8});
+            gripper_group.setGoalJointTolerance(0.01);
 
-            moveit::planning_interface::MoveGroupInterface::Plan close_gripper_plan;
-            if (gripper_group.plan(close_gripper_plan) == moveit::core::MoveItErrorCode::SUCCESS) {
-                RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing gripper CLOSURE...\n\n");
-                gripper_group.execute(close_gripper_plan);
+            auto move_result = gripper_group.move();
+
+            if (move_result == moveit::core::MoveItErrorCode::SUCCESS) {
+                RCLCPP_INFO(this->get_logger(), "@@ Gripper CHIUSO con successo!");
             } else {
-                RCLCPP_WARN(this->get_logger(), "\n\n@@ Error in closing the gripper...\n\n");
+                RCLCPP_ERROR(this->get_logger(), "@@ Errore critico nel gripper: %d", move_result.val);
             }
+
+            // create_attached_collision_box
+            moveit_msgs::msg::AttachedCollisionObject attached_cube;
+            attached_cube.link_name = "tool0";
+            attached_cube.object.id = "cube1";
+            attached_cube.object.header.frame_id = "base_link";
+
+            shape_msgs::msg::SolidPrimitive primitive;
+            primitive.type = primitive.BOX;
+            primitive.dimensions = {0.06, 0.06, 0.1};
+
+            attached_cube.object.primitives.push_back(primitive);
+            attached_cube.object.primitive_poses.push_back(apriltag1);
+            attached_cube.object.operation = attached_cube.object.ADD;
+
+            planning_scene_interface_.applyAttachedCollisionObject(attached_cube);
+            rclcpp::sleep_for(std::chrono::milliseconds(200));
+
+            move_group.attachObject("cube1");
+
+            // checkObjectAttached(std::string name)
+            std::map<std::string, moveit_msgs::msg::AttachedCollisionObject> attached_objects;
+            attached_objects = planning_scene_interface_.getAttachedObjects({"cube1"});
+
+            if (attached_objects.count("cube1") > 0) {
+                RCLCPP_INFO(this->get_logger(), "@@ Confirming cube is attached to the robot");
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "@@ Cube is not attached to the robot!! :()");
+            }
+
+            // drop first cube to the second table
+
+            // pick second cube
+
+            // drop second cube to the first table
+
+            // go back to initial pose
 
             // asking camera service to detect the cubes' color
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Sending final signal to Camera service...\n\n");
@@ -283,10 +314,30 @@ class Robot : public rclcpp::Node
             }
         }
 
-        void addCollisionObjects() {
-            auto create_collision_object = [this](std::string id, geometry_msgs::msg::Pose apriltag)-> moveit_msgs::msg::CollisionObject
-            {
-                // Collision object definition
+        void addCollisionObjects(){
+            // Add vector of collision objectsc
+            // double cube_length = 0.055;
+            // double cube_width  = 0.055;
+            // double cube_height = 0.09;
+
+            double table_length = 0.913*0.4;
+            double table_width  = 0.913*0.4;
+            double table_height = (0.04+0.74+0.04) * 0.4;
+
+            std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
+
+            collision_objects.push_back(create_collision_box("table1", apriltag1, table_length, table_width, table_height));
+            collision_objects.push_back(create_collision_box("table2", apriltag2, table_length, table_width, table_height));
+            // collision_objects.push_back(create_collision_box("cube1", apriltag1, cube_length, cube_width, cube_height));
+
+            // Apply collision objects to planning scene
+            RCLCPP_INFO(this->get_logger(), "Planning scene updated...");
+            planning_scene_interface_.addCollisionObjects(collision_objects);
+        }
+
+        // TODO: add frame_id as parameter or find a way to merge or use in create_attached_collision_box()
+        moveit_msgs::msg::CollisionObject create_collision_box(std::string id, geometry_msgs::msg::Pose boxPose, double size_x, double size_y, double size_z){
+            // Collision object definition
                 moveit_msgs::msg::CollisionObject collision_object;
                 collision_object.header.frame_id = "base_link";
                 collision_object.id = id;
@@ -295,35 +346,29 @@ class Robot : public rclcpp::Node
                 shape_msgs::msg::SolidPrimitive primitive;
                 primitive.type = primitive.BOX;
                 primitive.dimensions.resize(3);
-                primitive.dimensions[primitive.BOX_X] = 0.913 * 0.4;  // Larghezza tavolo
-                primitive.dimensions[primitive.BOX_Y] = 0.913 * 0.4;  // Profondità tavolo
-                primitive.dimensions[primitive.BOX_Z] = (0.04+0.74+0.04) * 0.4;  // Spessore (10 cm)
+                primitive.dimensions[primitive.BOX_X] = size_x;  // table width
+                primitive.dimensions[primitive.BOX_Y] = size_y;  // table length
+                primitive.dimensions[primitive.BOX_Z] = size_z;  // table thickness (10 cm)
 
                 // Pose definition
                 geometry_msgs::msg::Pose box_pose;
                 box_pose.orientation.w = 1.0;
-                box_pose.position.x = apriltag.position.x;
-                box_pose.position.y = apriltag.position.y;
-                box_pose.position.z = (apriltag.position.z - 0.1) - (((0.04+0.74+0.04) * 0.4) / 2); 
+                box_pose.position.x = boxPose.position.x;
+                box_pose.position.y = boxPose.position.y;
+                if(id.find("table") != std::string::npos){
+                    box_pose.position.z = (boxPose.position.z - 0.1) - (size_z / 2);
+                } else if(id.find("cube") != std::string::npos){
+                    box_pose.position.z = boxPose.position.z - (size_z / 2);
+                }
 
                 // Add shape and pose to collision_object and define operation
                 collision_object.primitives.push_back(primitive);
                 collision_object.primitive_poses.push_back(box_pose);
                 collision_object.operation = collision_object.ADD;
                 return collision_object;
-            };
-
-            // Add vector of collision objects
-            std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
-            collision_objects.push_back(create_collision_object("table1", apriltag1));
-            collision_objects.push_back(create_collision_object("table2", apriltag2));
-
-            // Apply collision objects to planning scene
-            RCLCPP_INFO(this->get_logger(), "Planning scene updated...");
-            planning_scene_interface_.addCollisionObjects(collision_objects);
         }
 
-        bool execute_joint_move(moveit::planning_interface::MoveGroupInterface& move_group, int joint_index,
+        bool executeJointMove(moveit::planning_interface::MoveGroupInterface& move_group, int joint_index,
                                 double target_value, std::string joint_name){
 
             auto joint_values = move_group.getCurrentJointValues();
