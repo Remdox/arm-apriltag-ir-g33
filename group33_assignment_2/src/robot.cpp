@@ -117,7 +117,7 @@ class Robot : public rclcpp::Node
 
             // Closure of the gripper
             closeGripper(gripper_group);
-            attachCollisionBoxToRobot(move_group, "cube1");
+            attachCollisionBoxToRobot(move_group, "cube1", apriltag1);
             rclcpp::sleep_for(2s);
 
             // vertical lift
@@ -130,6 +130,7 @@ class Robot : public rclcpp::Node
             waypoints.clear();
 
             // move to the second table and drop first cube
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to REACH position...\n\n");
             target_pose.position = apriltag2.position;
             target_pose.position.x += 0.14;
             target_pose.position.y += 0.15;
@@ -149,6 +150,7 @@ class Robot : public rclcpp::Node
             shakeGripper(move_group);
 
             // reach second cube
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to REACH position...\n\n");
             target_pose.position = apriltag2.position;
             target_pose.position.x += 0.031;
             target_pose.position.y += 0.004;
@@ -174,7 +176,7 @@ class Robot : public rclcpp::Node
             waypoints.clear();
 
             closeGripper(gripper_group);
-            attachCollisionBoxToRobot(move_group, "cube2");
+            attachCollisionBoxToRobot(move_group, "cube2", apriltag2);
             rclcpp::sleep_for(2s);
 
             // vertical lift
@@ -187,6 +189,8 @@ class Robot : public rclcpp::Node
             waypoints.clear();
 
             // move to the first table and drop second cube
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to REACH position...\n\n");
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Table 1 position: x=%f, y=%f, z=%f\n\n", start_pos_apriltag1.position.x, start_pos_apriltag1.position.y, start_pos_apriltag1.position.z);
             target_pose.position = start_pos_apriltag1.position;
             target_pose.position.z += 0.17;
             // current_pose = move_group.getCurrentPose().pose;
@@ -365,7 +369,7 @@ class Robot : public rclcpp::Node
         }
 
 
-        void attachCollisionBoxToRobot(moveit::planning_interface::MoveGroupInterface& move_group, std::string object_id, std::string link_name = "tool0", std::string frame_id = "base_link", std::vector<double> dimensions = {0.050, 0.050, 0.08}){
+        void attachCollisionBoxToRobot(moveit::planning_interface::MoveGroupInterface& move_group, std::string object_id, geometry_msgs::msg::Pose box_pose, std::string link_name = "tool0", std::string frame_id = "base_link", std::vector<double> dimensions = {0.050, 0.050, 0.08}){
             moveit_msgs::msg::AttachedCollisionObject box_to_attach;
             box_to_attach.link_name = link_name;
             box_to_attach.object.id = object_id;
@@ -376,7 +380,7 @@ class Robot : public rclcpp::Node
             primitive.dimensions.assign(dimensions.begin(), dimensions.end());
 
             box_to_attach.object.primitives.push_back(primitive);
-            box_to_attach.object.primitive_poses.push_back(apriltag1);
+            box_to_attach.object.primitive_poses.push_back(box_pose);
             box_to_attach.object.operation = box_to_attach.object.ADD;
             box_to_attach.touch_links = {"tool0", "robotiq_85_base_link",
                 "robotiq_85_left_inner_knuckle_link", "robotiq_85_left_knuckle_link",
@@ -490,6 +494,7 @@ class Robot : public rclcpp::Node
             auto joint_names = gripper_group.getJointNames();
             std::vector<double> joint_values;
             current_state->copyJointGroupPositions("ir_gripper", joint_values);
+
             bool needs_fix = false;
             for (size_t i = 0; i < joint_values.size(); ++i) {
                 if (joint_values[i] < 0.0 || joint_values[i] > 0.8) {
