@@ -11,6 +11,7 @@
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 #include <tf2/exceptions.h>
+#include <tf2/LinearMath/Quaternion.h>
 
 #include <memory>
 #include <chrono>
@@ -81,6 +82,11 @@ class Robot : public rclcpp::Node
 
             openGripper(gripper_group);
 
+            geometry_msgs::msg::Pose start_pos_apriltag1;
+            // geometry_msgs::msg::Pose start_pos_apriltag2 = apriltag2.position;
+            start_pos_apriltag1.position = apriltag1.position;
+
+            // reach first cube
             geometry_msgs::msg::Pose target_pose;
             target_pose.position = apriltag1.position;
             target_pose.position.y += 0.012;
@@ -132,7 +138,7 @@ class Robot : public rclcpp::Node
             target_pose.orientation = current_pose.orientation;
             move_group.setPlanningTime(10.0);
             executeValidMovement(move_group, target_pose);
-            // move_group.move();
+            move_group.move();
 
             openGripper(move_group);
             move_group.detachObject("cube1");
@@ -144,13 +150,21 @@ class Robot : public rclcpp::Node
 
             // reach second cube
             target_pose.position = apriltag2.position;
-            target_pose.position.z += 0.16;
-            current_pose = move_group.getCurrentPose().pose;
-            target_pose.orientation = current_pose.orientation;
+            target_pose.position.x += 0.031;
+            target_pose.position.y += 0.004;
+            target_pose.position.z += 0.17;
+            // current_pose = move_group.getCurrentPose().pose;
+            // target_pose.orientation = current_pose.orientation;
+            target_pose.orientation.x = 0.0;
+            target_pose.orientation.y = 1.0;
+            target_pose.orientation.z = 0.0;
+            target_pose.orientation.w = 0.0;
+            waypoints.push_back(target_pose);
             move_group.setPlanningTime(10.0);
-            executeValidMovement(move_group, target_pose);
+            executeCartesianPlannedMovement(move_group, waypoints);
+            waypoints.clear();
 
-            // pick and close
+            // pick second cube
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to PICK position...\n\n");
             current_pose = move_group.getCurrentPose().pose;
             picking_pose = current_pose;
@@ -160,11 +174,39 @@ class Robot : public rclcpp::Node
             waypoints.clear();
 
             closeGripper(gripper_group);
-            attachCollisionBoxToRobot(move_group, "cube1");
+            attachCollisionBoxToRobot(move_group, "cube2");
             rclcpp::sleep_for(2s);
 
+            // vertical lift
+            RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to LIFT position...\n\n");
+            current_pose = move_group.getCurrentPose().pose;
+            lifting_pose = current_pose;
+            lifting_pose.position.z = lifting_pose.position.z + 0.10;
+            waypoints.push_back(lifting_pose);
+            executeCartesianPlannedMovement(move_group, waypoints);
+            waypoints.clear();
+
             // move to the first table and drop second cube
-            //openGripper(move_group);
+            target_pose.position = start_pos_apriltag1.position;
+            target_pose.position.z += 0.17;
+            // current_pose = move_group.getCurrentPose().pose;
+            // target_pose.orientation = current_pose.orientation;
+            target_pose.orientation.x = 0.0;
+            target_pose.orientation.y = 1.0;
+            target_pose.orientation.z = 0.0;
+            target_pose.orientation.w = 0.0;
+            waypoints.push_back(target_pose);
+            move_group.setPlanningTime(10.0);
+            executeCartesianPlannedMovement(move_group, waypoints);
+            waypoints.clear();
+
+            openGripper(move_group);
+            move_group.detachObject("cube2");
+            object_ids.clear();
+            object_ids.push_back("cube2");
+            planning_scene_interface_.removeCollisionObjects(object_ids);
+            rclcpp::sleep_for(3s);
+            shakeGripper(move_group);
 
             // go back to initial pose
 
@@ -395,15 +437,25 @@ class Robot : public rclcpp::Node
             moveit_msgs::msg::RobotTrajectory trajectory;
             const double step = cartesian_path_interpolation; // cartesian path interpolation of 1 cm
             double fraction = move_group.computeCartesianPath(waypoints, step, trajectory);
+            move_group.setPlanningTime(10.0);
 
             if(fraction > 0.9){
                 move_group.execute(trajectory);
                 RCLCPP_INFO(this->get_logger(), "\n\n@@ Executing Cartesian Path (fraction: %.2f) - SIIIIIII\n\n", fraction);
+                move_group.setPlanningTime(5.0);
                 return true;
             }else{
                 RCLCPP_WARN(this->get_logger(), "\n\nXX Cartesian Path FAILED (only %.2f%% achieved)\n\n", fraction * 100.0);
+                move_group.setPlanningTime(5.0);
                 return false;
             }
+        }
+
+        // TODO: use this one instead of the one above
+        bool executeCartesianPlannedMovement(moveit::planning_interface::MoveGroupInterface& move_group, geometry_msgs::msg::Pose target_pose, double cartesian_path_interpolation = 0.01){
+            std::vector<geometry_msgs::msg::Pose> waypoints;
+            waypoints.push_back(target_pose);
+            return executeCartesianPlannedMovement(move_group, waypoints, cartesian_path_interpolation);
         }
 
 
@@ -429,7 +481,10 @@ class Robot : public rclcpp::Node
 
         bool closeGripper(moveit::planning_interface::MoveGroupInterface& gripper_group){
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning to CLOSE the gripper...\n\n");
-            rclcpp::sleep_for(std::chrono::milliseconds(100));
+            rclcpp::sleep_for(std::chrono::milliseconds(10));
+            gripper_group.setMaxVelocityScalingFactor(1.0);
+            gripper_group.setMaxAccelerationScalingFactor(1.0);
+            gripper_group.setPlanningTime(0.2);
             gripper_group.clearPoseTargets();
             moveit::core::RobotStatePtr current_state = gripper_group.getCurrentState();
             auto joint_names = gripper_group.getJointNames();
@@ -458,9 +513,15 @@ class Robot : public rclcpp::Node
             if (move_result == moveit::core::MoveItErrorCode::SUCCESS) {
                 gripper_group.execute(closure_plan);
                 RCLCPP_INFO(this->get_logger(), "\n\n$$ Gripper CLOSED with success!\n\n");
+                gripper_group.setMaxVelocityScalingFactor(0.5);
+                gripper_group.setMaxAccelerationScalingFactor(0.5);
+                gripper_group.setPlanningTime(5);
                 return true;
             } else {
                 RCLCPP_ERROR(this->get_logger(), "\n\nXX Critic error on the gripper: %d \n\n", move_result.val);
+                gripper_group.setMaxVelocityScalingFactor(0.5);
+                gripper_group.setMaxAccelerationScalingFactor(0.5);
+                gripper_group.setPlanningTime(5);
                 return false;
             }
         }
