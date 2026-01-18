@@ -9,8 +9,10 @@ Intelligent Robotics, 2025, group 33 (Marco Annunziata, Sveva Turola)
 ## Launching the project
 Firstly, build the workspace using: `colcon build`.   
 Once the build is finished, source the overlay with: `source install/setup.bash`.  
-Lastly, to launch the project, use the bash command: 
-`ros2 launch group33_assignment_1 assignment_1.launch.py`.
+Lastly, to launch the first assignment, use the bash command:   
+`ros2 launch group33_assignment_1 assignment_1.launch.py`   
+and to launch the second assignment, use the bash command:   
+`ros2 launch group33_assignment_2 assignment_2.launch.py`
 
 ## Report
 Check out the file [Report](report/report.pdf).
