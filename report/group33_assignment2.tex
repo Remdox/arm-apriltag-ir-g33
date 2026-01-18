@@ -75,7 +75,8 @@ The main methods are:
     \item \texttt{executeCartesianPlannedMovement}: this function computes a linear path using waypoints;
     \item \texttt{attachCollisionBoxToRobot}: once a cube is grabbed, this method logically links its shape to the robot's end-effector (\texttt{tool0}). It includes the definition of \texttt{touch\_links} (gripper fingers and table surfaces) to prevent the planner from detecting self-collisions or initial contact collisions;
     \item \texttt{closeGripper} and \texttt{openGripper}: these functions control the \texttt{ir\_gripper} group. They set specific joint targets and tolerances to ensure a firm grip of the cubes;
-    \item \texttt{goBackHome}: this function retreat the arm to the initial pose.
+    \item \texttt{shakeGripper}: this function executes a rapid oscillating sequence on the \texttt{wrist\_3\_joint}. By moving the joint by $\pm 0.2$ radians at high speed (0.9 scaling factor), it ensures the release of the cube from the gripper through mechanical vibration;
+    \item \texttt{goBackHome}: this function retreats the arm to the initial pose.
 \end{itemize}
 Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 \vspace{-0.7em}
@@ -91,13 +92,12 @@ Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 
 \section*{4\quad Issues and how we solved them} % TODO da fare
 \addcontentsline{toc}{section}{4\quad Issues and how we solved them}
-A first problem was reaching the first AprilTag using only Cartesian targets, since the position reached had the gripper inclined upward. The only way to do it was by moving each joint with a specific degree using \texttt{executeJointMove}.
-Another issue was the closure of the gripper. When trying to close the gripper, the error of start state invalid appeared and to overcome it, we forced the initial values of the joints to be 0.0.
+A recurring issue was the \texttt{INVALID\_START\_STATE} error during gripper closure. This was resolved by implementing a initialization routine that forces the initial joint values to 0.0, ensuring a mathematically valid configuration before each planning request. \\
+The cubes frequently slipped during transport due to their relatively large dimensions (6 cm) compared to the gripper’s optimal contact surface and the low friction coefficients in the simulation. To mitigate this, we reduced the \texttt{MaxAccelerationScalingFactor} to 0.1 to minimize inertial force, but not always it works.
 
 \section*{5\quad Results}
 \addcontentsline{toc}{section}{5\quad Results}
 This section will provide the results for the main aspects of the assignment: detection of the Apriltag, motion of the arm toward the Apriltag, safe swap of the cubes, retreat of the arm to the home position and detection of cubes' colors. \\
-The logs of one execution are available in the \texttt{logs.txt} file in the directory \texttt{group33\_assignment\_2}. \\ % TODO fare il file
 The positions of the AprilTags w.r.t. 'world' reference frame returned by \texttt{handle\_service} of the Camera node are shown below.
 \vspace{-0.8em}
 \begin{Verbatim}[fontsize=\footnotesize, frame=lines, label={AprilTag poses}]
@@ -109,8 +109,9 @@ The positions of the AprilTags w.r.t. 'world' reference frame returned by \textt
 The motion of the arm toward 'apriltag1' is presented below, where the coordinates are written w.r.t. 'base\_link' reference frame.
 \vspace{-0.7em}
 \begin{Verbatim}[fontsize=\footnotesize, frame=lines, label={Motion toward apriltag1}]
-    [robot-10] @@ Planning movement to APPROACH POSE: x=0.565141, y=0.003464, z=0.843861
-    [robot]: $$ Reached pose: (0.57, 0.00, 0.84)
+    [robot-10] @@ Apriltag 1 position received: x=0.565141, y=-0.008536, z=0.443861
+    [robot-10] @@ Computing Cartesian Path to PICK position...
+    [robot-10] [INFO] [1768754019.261523555] [robot]: $$ Reached pose: (0.60, -0.00, 0.56)
 \end{Verbatim}
 \vspace{-0.5em}
 Figure \ref{fig:swap} shows the safe swap of the cubes.
@@ -131,10 +132,10 @@ Finally, the output for the color of the cubes are the following.
     [camera-11] [INFO] [1768741765.851453512] [camera]: Color of cube associated to apriltag2: Red
 \end{Verbatim}
 
-\section*{6\quad Contributions and AI Usage} % TODO da fare
+\section*{6\quad Contributions and AI Usage}
 \addcontentsline{toc}{section}{6\quad AI Usage}
 The work was divided equally. Annunziata Marco focused on the swap of the cubes and on the retreat to initial pose of the arm, while Turola Sveva focused on the detection of AprilTags, the motion of the arm toward the first AprilTag and the detection of cubes' colors. \\
 Gemini has been useful during debugging and for writing some parts of the code.
-In particular:
+In particular: to suggest the use of PinholeCameraModel for the 3D to 2D conversion, ...
 
 \end{document}
