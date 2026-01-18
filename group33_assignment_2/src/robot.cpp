@@ -374,7 +374,7 @@ class Robot : public rclcpp::Node
         }
 
 
-        moveit_msgs::msg::CollisionObject create_collision_box(std::string id, geometry_msgs::msg::Pose boxPose, double size_x, double size_y, double size_z, std::string frame_id="base_link"){
+        moveit_msgs::msg::CollisionObject createCollisionBox(std::string id, geometry_msgs::msg::Pose boxPose, double size_x, double size_y, double size_z, std::string frame_id="base_link"){
             // Collision object definition
                 moveit_msgs::msg::CollisionObject collision_object;
                 collision_object.header.frame_id = frame_id;
