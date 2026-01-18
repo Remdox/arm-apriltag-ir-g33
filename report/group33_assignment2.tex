@@ -30,7 +30,7 @@ The members of the group are:
     \item Turola Sveva, 2160852, sveva.turola@studenti.unipd.it.
 \end{itemize}
 The link for the git repository is: \url{https://github.com/Remdox/group33_assignments}. \\
-The link for the video is: https://youtu.be/wdzY97mvWvU.
+The link for the video is: \url{https://youtu.be/wdzY97mvWvU}.
 
 \section*{2\quad Configuration of the project}
 \addcontentsline{toc}{section}{2\quad Configuration of the project}
@@ -70,12 +70,12 @@ The Camera node has two main tasks: AprilTag poses estimation and cubes' color d
 The Robot node has as main assignment the swap of the cubes. It utilizes the \texttt{MoveGroupInterface} for trajectory planning and the \texttt{PlanningSceneInterface} to manage collisions. 
 The main methods are: 
 \begin{itemize} 
-    \item \texttt{addCollisionObjects} and \texttt{create\_collision\_box}: these functions populate the Planning Scene with the tables. This is essential to calculate collision-free paths, treating the tables as obstacles;
+    \item \texttt{addCollisionObjects} and \texttt{createCollisionBox}: these functions populate the Planning Scene with the tables. This is essential to calculate collision-free paths, treating the tables as obstacles;
     \item \texttt{executeValidMovement} and \texttt{executeJointMove}: these methods handle standard motion planning. The former moves the end-effector to a specific Cartesian pose, while the latter manipulates individual joints (such as the wrist rotation) to orient the gripper correctly;
     \item \texttt{executeCartesianPlannedMovement}: this function computes a linear path using waypoints;
     \item \texttt{attachCollisionBoxToRobot}: once a cube is grabbed, this method logically links its shape to the robot's end-effector (\texttt{tool0}). It includes the definition of \texttt{touch\_links} (gripper fingers and table surfaces) to prevent the planner from detecting self-collisions or initial contact collisions;
     \item \texttt{closeGripper} and \texttt{openGripper}: these functions control the \texttt{ir\_gripper} group. They set specific joint targets and tolerances to ensure a firm grip of the cubes;
-    \item \texttt{shakeGripper}: this function executes a rapid oscillating sequence on the \texttt{wrist\_3\_joint}. By moving the joint by $\pm 0.2$ radians at high speed (0.9 scaling factor), it ensures the release of the cube from the gripper through mechanical vibration;
+    \item \texttt{shakeGripper}: this function executes a rapid oscillating sequence on the \texttt{wrist\_3\_joint}. By moving the joint by $\pm 0.2$ radians at a good pace, it ensures the release of the cube from the gripper through mechanical vibration;
     \item \texttt{goBackHome}: this function retreats the arm to the initial pose.
 \end{itemize}
 Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
@@ -93,7 +93,7 @@ Figure \ref{fig:uml} shows the UML diagram of the main nodes of the project.
 \section*{4\quad Issues and how we solved them} % TODO da fare
 \addcontentsline{toc}{section}{4\quad Issues and how we solved them}
 A recurring issue was the \texttt{INVALID\_START\_STATE} error during gripper closure. This was resolved by implementing a initialization routine that forces the initial joint values to 0.0, ensuring a mathematically valid configuration before each planning request. \\
-The cubes frequently slipped during transport due to their relatively large dimensions (6 cm) compared to the gripper’s optimal contact surface and the low friction coefficients in the simulation. To mitigate this, we reduced the \texttt{MaxAccelerationScalingFactor} to 0.1 to minimize inertial force, but not always it works.
+The cubes frequently slipped during transport due to their relatively large dimensions (6 cm) compared to the gripper’s optimal contact surface and the low friction coefficients in the simulation. To mitigate this, we carefully tuned the variables \texttt{setMaxAccelerationScalingFactor} and \texttt{setMaxVelocityScalingFactor} to minimize inertial force, making it more reliable for most runs.
 
 \section*{5\quad Results}
 \addcontentsline{toc}{section}{5\quad Results}

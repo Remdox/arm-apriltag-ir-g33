@@ -299,10 +299,10 @@ class Robot : public rclcpp::Node
 
 
         template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
-                                                typename T::Request::SharedPtr         request,
-                                                typename T::Response::SharedPtr       &response,
-                                                std::string                            serviceName,
-                                                std::chrono::milliseconds              msTimeout)
+                                                     typename T::Request::SharedPtr         request,
+                                                     typename T::Response::SharedPtr       &response,
+                                                     std::string                            serviceName,
+                                                     std::chrono::milliseconds              msTimeout)
         {
             RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "Waiting for service %s...", serviceName.c_str());
             while(!client->wait_for_service(1s)){
@@ -335,9 +335,9 @@ class Robot : public rclcpp::Node
 
 
         template <typename T> int makeServiceRequest(typename rclcpp::Client<T>::SharedPtr  client,
-                                                typename T::Request::SharedPtr         request,
-                                                typename T::Response::SharedPtr       &response,
-                                                std::string                            serviceName)
+                                                     typename T::Request::SharedPtr         request,
+                                                     typename T::Response::SharedPtr       &response,
+                                                     std::string                            serviceName)
         {
             return makeServiceRequest<T>(client, request, response, serviceName, std::chrono::milliseconds(0));
         }
@@ -365,8 +365,8 @@ class Robot : public rclcpp::Node
 
             std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
 
-            collision_objects.push_back(create_collision_box("table1", apriltag1, table_length, table_width, table_height));
-            collision_objects.push_back(create_collision_box("table2", apriltag2, table_length, table_width, table_height));
+            collision_objects.push_back(createCollisionBox("table1", apriltag1, table_length, table_width, table_height));
+            collision_objects.push_back(createCollisionBox("table2", apriltag2, table_length, table_width, table_height));
 
             // Apply collision objects to planning scene
             RCLCPP_INFO(this->get_logger(), "Planning scene updated...");
@@ -551,6 +551,7 @@ class Robot : public rclcpp::Node
             } else {
                 gripper_group.setStartStateToCurrentState();
             }
+            // 0.08726646 = 5 degrees, very specific because otherwise it is very unlikely for the gripper to stick fast first try
             gripper_group.setJointValueTarget({0.08726646});
             gripper_group.setGoalJointTolerance(0.1);
 
