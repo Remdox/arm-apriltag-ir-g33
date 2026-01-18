@@ -119,6 +119,7 @@ class Robot : public rclcpp::Node
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to PICK position...\n\n");
             geometry_msgs::msg::Pose current_pose = move_group.getCurrentPose().pose;
             geometry_msgs::msg::Pose picking_pose = current_pose;
+            std::vector<geometry_msgs::msg::Pose> waypoints;
             picking_pose.position.z = apriltag1.position.z + 0.105;
             waypoints.push_back(picking_pose);
             executeCartesianPlannedMovement(move_group, waypoints);
@@ -126,7 +127,7 @@ class Robot : public rclcpp::Node
 
             // Closure of the gripper
             closeGripper(gripper_group);
-            attachCollisionBoxToRobot(move_group, "cube1", apriltag1);
+            attachCollisionBoxToRobot("cube1", apriltag1);
             loop_rate = std::make_shared<rclcpp::Rate>(0.5);
             loop_rate->sleep();
 
@@ -135,7 +136,6 @@ class Robot : public rclcpp::Node
             current_pose = move_group.getCurrentPose().pose;
             geometry_msgs::msg::Pose lifting_pose = current_pose;
             lifting_pose.position.z = lifting_pose.position.z + 0.10;
-            std::vector<geometry_msgs::msg::Pose> waypoints
             waypoints.push_back(lifting_pose);
             executeCartesianPlannedMovement(move_group, waypoints);
             waypoints.clear();
@@ -155,15 +155,16 @@ class Robot : public rclcpp::Node
             move_group.setPlanningTime(10.0);
             executeCartesianPlannedMovement(move_group, target_pose);
             waypoints.clear();
-            move_group.detachObject("cube1");
-            std::vector<std::string> object_ids;
-            object_ids.push_back("cube1");
-            planning_scene_interface_.removeCollisionObjects(object_ids);
             loop_rate = std::make_shared<rclcpp::Rate>(0.1);
             loop_rate->sleep();
 
             move_group.setGoalJointTolerance(0.004);
             openGripper(gripper_group, 0.01);
+            move_group.detachObject("cube1");
+            std::vector<std::string> object_ids;
+            object_ids.push_back("cube1");
+            planning_scene_interface_.removeCollisionObjects(object_ids);
+            shakeGripper(move_group);
             loop_rate = std::make_shared<rclcpp::Rate>(0.4);
             loop_rate->sleep();
 
@@ -223,12 +224,13 @@ class Robot : public rclcpp::Node
             waypoints.clear();
 
             closeGripper(gripper_group);
-            attachCollisionBoxToRobot(move_group, "cube2", apriltag2);
+            attachCollisionBoxToRobot("cube2", apriltag2);
             loop_rate = std::make_shared<rclcpp::Rate>(0.5);
             loop_rate->sleep();
 
             // vertical lift
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Computing Cartesian Path to LIFT position...\n\n");
+            move_group.setStartStateToCurrentState();
             current_pose = move_group.getCurrentPose().pose;
             lifting_pose = current_pose;
             lifting_pose.position.z = lifting_pose.position.z + 0.20;
@@ -427,7 +429,7 @@ class Robot : public rclcpp::Node
         }
 
 
-        void attachCollisionBoxToRobot(moveit::planning_interface::MoveGroupInterface& move_group, std::string object_id, geometry_msgs::msg::Pose box_pose, std::string link_name = "tool0", std::string frame_id = "base_link", std::vector<double> dimensions = {0.050, 0.050, 0.08}){
+        void attachCollisionBoxToRobot(std::string object_id, geometry_msgs::msg::Pose box_pose, std::string link_name = "tool0", std::string frame_id = "base_link", std::vector<double> dimensions = {0.050, 0.050, 0.08}){
             moveit_msgs::msg::AttachedCollisionObject box_to_attach;
             box_to_attach.link_name = link_name;
             box_to_attach.object.id = object_id;
@@ -441,12 +443,14 @@ class Robot : public rclcpp::Node
             box_to_attach.object.primitive_poses.push_back(box_pose);
             box_to_attach.object.operation = box_to_attach.object.ADD;
             box_to_attach.touch_links = {"tool0", "robotiq_85_base_link",
-                "robotiq_85_left_inner_knuckle_link", "robotiq_85_left_knuckle_link",
-                "robotiq_85_right_inner_knuckle_link", "robotiq_85_right_knuckle_link"};
+                "robotiq_85_left_finger_link", "robotiq_85_right_finger_link",
+                "robotiq_85_left_finger_tip_link", "robotiq_85_right_finger_tip_link",
+                "robotiq_85_left_inner_knuckle_link", "robotiq_85_right_inner_knuckle_link",
+                "robotiq_85_left_knuckle_link", "robotiq_85_right_knuckle_link",
+                "table1", "table2"};
 
             planning_scene_interface_.applyAttachedCollisionObject(box_to_attach);
 
-            move_group.attachObject(object_id);
             checkObjectAttached(object_id);
         }
 
@@ -525,9 +529,9 @@ class Robot : public rclcpp::Node
         }
 
 
-        bool openGripper(moveit::planning_interface::MoveGroupInterface& gripper_group, double degrees=0.1){
-            std::vector<double> joint_group_positions = {degrees};
-            gripper_group.setJointValueTarget({joint_group_positions});
+        bool openGripper(moveit::planning_interface::MoveGroupInterface& gripper_group, double degrees=0.0){
+            gripper_group.setJointValueTarget({degrees});
+            gripper_group.setGoalJointTolerance(0.01);
             gripper_group.setPlanningTime(1);
 
             RCLCPP_INFO(this->get_logger(), "\n\n@@ Planning to OPEN the gripper...\n\n");
@@ -540,8 +544,6 @@ class Robot : public rclcpp::Node
             } else {
                 RCLCPP_ERROR(this->get_logger(), "\n\nXX Gripper OPENING FAILED! Error code: %d\n\n", move_result.val);
             }
-
-            gripper_group.setPlanningTime(5);
             return success;
         }
 
@@ -551,7 +553,7 @@ class Robot : public rclcpp::Node
             rclcpp::sleep_for(std::chrono::milliseconds(10));
             gripper_group.setMaxVelocityScalingFactor(1.0);
             gripper_group.setMaxAccelerationScalingFactor(1.0);
-            gripper_group.setPlanningTime(0.2);
+            gripper_group.setPlanningTime(2);
             gripper_group.clearPoseTargets();
             moveit::core::RobotStatePtr current_state = gripper_group.getCurrentState();
             auto joint_names = gripper_group.getJointNames();
@@ -573,7 +575,7 @@ class Robot : public rclcpp::Node
             } else {
                 gripper_group.setStartStateToCurrentState();
             }
-
+            gripper_group.setJointValueTarget({0.2});
             gripper_group.setGoalJointTolerance(0.1);
 
             moveit::planning_interface::MoveGroupInterface::Plan closure_plan;
